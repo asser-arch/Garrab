@@ -91,4 +91,38 @@ describe("outreach preview (admin)", () => {
     bad.set("own", new Blob([new TextEncoder().encode("not an image")], { type: "text/plain" }), "x.txt");
     expect((await exports.default.fetch("https://api.test/admin-api/outreach/preview", { method: "POST", headers: ADMIN, body: bad })).status).toBe(415);
   });
+
+  it("home décor: the size you type, or the one on the product page, keeps the room preview to scale", async () => {
+    await env.FILES.put("fixtures/room-a.jpg", fakeJpeg("ROOM-A"));
+    let seen: string | null | undefined = "unset";
+    const tryon: TryOnProvider = {
+      name: "scripted",
+      async tryOn(req) {
+        seen = req.product.size;
+        return { ok: true, image: fakeJpeg("R"), contentType: "image/jpeg", costMicroUsd: 0, productSynced: false };
+      },
+      async deleteUserData() {
+        return true;
+      },
+    };
+    await outreachPreview(env, { product: { bytes: fakeJpeg("P"), type: "image/jpeg" }, title: "Vase", mode: "room", fixture: 0, size: "height 35 cm" }, { tryon });
+    expect(seen).toBe("height 35 cm");
+    await outreachPreview(env, { product: { bytes: fakeJpeg("P"), type: "image/jpeg" }, title: "Dress", mode: "person", fixture: 0, size: "height 35 cm" }, { tryon });
+    expect(seen).toBeNull(); // fashion: not used
+
+    // The size on a product page is read with the photo.
+    const page = `<html><head><title>Sage vase</title><meta name="description" content="Hand thrown ceramic vase. Height 35 cm, diameter 15 cm."><meta property="og:image" content="https://cdn.shop.example/v.jpg"></head></html>`;
+    const f = (async (u: string) =>
+      u.endsWith(".jpg") ? new Response(fakeJpeg("V"), { headers: { "content-type": "image/jpeg" } }) : new Response(page, { headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
+    const got = await imageFromLink("https://shop.example/products/vase", f);
+    expect("pageText" in got && got.pageText).toContain("Height 35 cm, diameter 15 cm");
+
+    // Admin route with a typed size answers with the size used.
+    const fd = new FormData();
+    fd.set("photo", new Blob([fakeJpeg("PRODUCT")], { type: "image/jpeg" }), "p.jpg");
+    fd.set("mode", "room");
+    fd.set("size", "160 x 230 cm");
+    const r = await exports.default.fetch("https://api.test/admin-api/outreach/preview", { method: "POST", headers: ADMIN, body: fd });
+    expect(await r.json()).toMatchObject({ size: "160 x 230 cm", sizeFrom: "you" });
+  });
 });

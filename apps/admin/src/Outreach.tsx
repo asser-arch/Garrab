@@ -11,6 +11,9 @@ interface Result {
   product: string;
   preview: string;
   fixture: string;
+  /** Home décor: the real size used for the room preview, and where it came from. */
+  size?: string | null;
+  sizeFrom?: "you" | "page" | null;
 }
 
 const T = {
@@ -131,6 +134,7 @@ export function Outreach() {
   const [usedOwn, setUsedOwn] = useState(false);
   const [brand, setBrand] = useState("");
   const [title, setTitle] = useState("");
+  const [size, setSize] = useState("");
   const [link, setLink] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [lang, setLang] = useState<"en" | "ar">("en");
@@ -170,6 +174,7 @@ export function Outreach() {
       else fd.set("link", link.trim());
       fd.set("title", title.trim());
       fd.set("mode", mode);
+      if (mode === "room" && size.trim()) fd.set("size", size.trim());
       fd.set("fixture", String(fixture === "own" ? 0 : fixture));
       if (fixture === "own" && ownFile) fd.set("own", ownFile);
       const r = await fetch("/admin-api/outreach/preview", { method: "POST", body: fd });
@@ -226,6 +231,14 @@ export function Outreach() {
               <input value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Beige fringed two-piece set" />
             </label>
           </div>
+
+          {mode === "room" && (
+            <label>
+              Real size (optional: keeps the piece the right size in the room)
+              <input value={size} maxLength={80} onChange={(e) => setSize(e.target.value)} placeholder="e.g. height 35 cm, diameter 15 cm · or 160 × 230 cm" />
+              <span className="small muted">Leave it empty with a product link and Garrab reads the size from their page.</span>
+            </label>
+          )}
 
           <label>
             Product photo
@@ -321,6 +334,13 @@ export function Outreach() {
                 </button>
               </div>
             </div>
+            {mode === "room" && (
+              <p className={`small ${result.size ? "muted" : "warn-text"}`}>
+                {result.size
+                  ? `Size used: ${result.size}${result.sizeFrom === "page" ? " (read from their product page)" : ""}.`
+                  : "No size given, so the AI judged the scale itself. For a more accurate preview, add the real size and make another version."}
+              </p>
+            )}
             {card && <img className="outreach-card" src={card} alt={`Their product and the AI preview (${result.fixture})`} />}
             <div className="row">
               <button className="btn" type="button" disabled={!card} onClick={() => card && save(card, `garrab-preview-${slug}.jpg`)}>

@@ -27,7 +27,7 @@ import { accountFacts, applyPayment, createInvoice, monthlyPrice, ensurePlanInvo
 import { decideClaim } from "../billing/instapay.js";
 import { runJobNow } from "../jobs.js";
 import { googleBalance, setGoogleBalance } from "../lib/googleBalance.js";
-import { setProductSize } from "../lib/dimensions.js";
+import { parseDimensions, setProductSize } from "../lib/dimensions.js";
 import { imageFromLink, outreachPreview } from "../lib/outreach.js";
 import { fixtureLabel, listFixtures } from "../onboarding/tests.js";
 import { sniffImage } from "../lib/photo.js";
@@ -563,7 +563,8 @@ admin.post("/accounts/:id/price", async (c) => {
 /**
  * Outreach preview: one try-on (or room preview) of a prospect's product, to send them before they sign up.
  * multipart: photo (file) or link (image, product page or post), title, mode (person|room), fixture (index in the picker),
- * own (optional file: a person or room photo to use instead of a stock one; never stored).
+ * own (optional file: a person or room photo to use instead of a stock one; never stored), size (home décor:
+ * the item's real size; if empty, read from the product page when a link is given).
  */
 admin.post("/outreach/preview", async (c) => {
   const form = await c.req.formData().catch(() => null);
@@ -574,6 +575,7 @@ admin.post("/outreach/preview", async (c) => {
   const file = form.get("photo");
   const link = String(form.get("link") ?? "").trim();
   let product;
+  let pageText = "";
   if (file instanceof File && file.size > 0) {
     if (file.size > 10 * 1024 * 1024) return c.json({ error: "too_large", reason: "Photo too big (max 10 MB)." }, 413);
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -584,8 +586,13 @@ admin.post("/outreach/preview", async (c) => {
     if (!httpUrl(1000).safeParse(link).success) return c.json({ error: "invalid", reason: "That link doesn't look right." }, 400);
     const got = await imageFromLink(link);
     if ("error" in got) return c.json({ error: "no_image", reason: got.error }, 422);
-    product = got;
+    product = { bytes: got.bytes, type: got.type };
+    pageText = got.pageText ?? "";
   } else return c.json({ error: "invalid", reason: "Add a photo or a link." }, 400);
+  // Home décor: the real size you typed, or else the one the product page states (for the right scale).
+  const typedSize = String(form.get("size") ?? "").trim().replace(/\s+/g, " ").slice(0, 80);
+  const pageSize = mode === "room" && !typedSize ? parseDimensions(String(form.get("title") ?? ""), pageText) : null;
+  const size = mode === "room" ? typedSize || pageSize : null;
   // Optional: their own person / room photo instead of a stock one (used for this preview only, never stored).
   const ownFile = form.get("own");
   let own: { bytes: Uint8Array; type: string } | null = null;
@@ -596,9 +603,9 @@ admin.post("/outreach/preview", async (c) => {
     if (!type) return c.json({ error: "not_an_image", reason: "Use a JPG, PNG, WEBP or iPhone (HEIC) photo of the person or room." }, 415);
     own = { bytes, type };
   }
-  const r = await outreachPreview(c.env, { product, title, mode, fixture, own });
-  await audit(c.env, null, c.get("admin"), "outreach_preview", r.ok ? "made" : r.error, { title, mode });
-  return r.ok ? c.json(r) : c.json({ error: "failed", reason: r.error }, 502);
+  const r = await outreachPreview(c.env, { product, title, mode, fixture, own, size });
+  await audit(c.env, null, c.get("admin"), "outreach_preview", r.ok ? "made" : r.error, { title, mode, size });
+  return r.ok ? c.json({ ...r, size, sizeFrom: typedSize ? "you" : pageSize ? "page" : null }) : c.json({ error: "failed", reason: r.error }, 502);
 });
 
 /** The stock models / rooms to choose from (small previews for the admin). */

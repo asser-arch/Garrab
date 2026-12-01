@@ -55,13 +55,32 @@ export function mainImageOf(html: string, pageUrl: string): string | null {
   }
 }
 
+/** The words a product page shows about the product (title, descriptions), for reading its size. */
+export function pageTextOf(html: string): string {
+  const pick = (re: RegExp) => [...html.matchAll(re)].map((m) => m[1] ?? "").join(" ");
+  const raw = [
+    pick(/<title[^>]*>([^<]{0,300})<\/title>/gi),
+    pick(/<meta[^>]+(?:name|property)=["'](?:description|og:description|og:title)["'][^>]+content=["']([^"']{0,2000})["']/gi),
+    pick(/"description"\s*:\s*"((?:[^"\\]|\\.){0,4000})"/g),
+  ].join(" ");
+  return raw
+    .replace(/\\u003c[^]*?\\u003e|<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;|&#39;/g, " ")
+    .replace(/\\n|\s+/g, " ")
+    .slice(0, 6000);
+}
+
 /** A link → the product photo: an image link directly, or the main image of a product page / post. */
-export async function imageFromLink(url: string, fetcher: typeof fetch = workerFetch): Promise<Img | { error: string }> {
+export async function imageFromLink(url: string, fetcher: typeof fetch = workerFetch): Promise<(Img & { pageText?: string }) | { error: string }> {
   const first = await getBytes(url, fetcher);
   if (!first) return { error: "We couldn't open that link. Save the photo and upload it instead." };
   let bytes = first.bytes;
+  let pageText: string | undefined;
   if (!sniffImage(bytes)) {
-    const img = mainImageOf(new TextDecoder().decode(bytes.subarray(0, 600_000)), url);
+    const html = new TextDecoder().decode(bytes.subarray(0, 600_000));
+    pageText = pageTextOf(html);
+    const img = mainImageOf(html, url);
     if (!img) return { error: "That page doesn't share a product photo we can read (Instagram often hides it). Save the photo and upload it instead." };
     const second = await getBytes(img, fetcher);
     if (!second) return { error: "We found the photo but couldn't download it. Save it and upload it instead." };
@@ -69,12 +88,20 @@ export async function imageFromLink(url: string, fetcher: typeof fetch = workerF
   }
   const type = sniffImage(bytes);
   if (!type || type === "image/heic") return { error: "That isn't a JPG, PNG or WEBP photo." };
-  return { bytes, type };
+  return { bytes, type, ...(pageText ? { pageText } : {}) };
 }
 
 export async function outreachPreview(
   env: Env,
-  input: { product: Img; title: string; mode: "person" | "room"; fixture: number; own?: { bytes: Uint8Array; type: string } | null },
+  input: {
+    product: Img;
+    title: string;
+    mode: "person" | "room";
+    fixture: number;
+    own?: { bytes: Uint8Array; type: string } | null;
+    /** Home décor: the item's real size ("height 35 cm"), so the room preview keeps the scale. */
+    size?: string | null;
+  },
   deps: { tryon?: TryOnProvider } = {},
 ): Promise<{ ok: true; product: string; preview: string; fixture: string } | { ok: false; error: string }> {
   // The person or room: Garrab's stock photo, or one Garrab support uploads (e.g. sent by the prospect).
@@ -104,7 +131,15 @@ export async function outreachPreview(
     const tryon = deps.tryon ?? tryOnProvider(env, input.mode);
     const oneTimeUserId = crypto.randomUUID();
     const r = await tryon.tryOn({
-      product: { externalId: `outreach_${name}`, title: input.title, description: "", imageUrls: [productPhotoUrl(env, OUTREACH_ID, name)], includesHeadwear: false, synced: false },
+      product: {
+        externalId: `outreach_${name}`,
+        title: input.title,
+        description: "",
+        imageUrls: [productPhotoUrl(env, OUTREACH_ID, name)],
+        includesHeadwear: false,
+        synced: false,
+        size: input.mode === "room" ? (input.size ?? null) : null,
+      },
       photo,
       photoType,
       oneTimeUserId,
