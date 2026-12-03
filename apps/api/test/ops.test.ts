@@ -127,27 +127,27 @@ describe("Asser's answers (14 Nov): product limits, account name, test budget", 
       body: JSON.stringify({ title: `Product ${i}`, imageUrl: `https://cdn.example/${i}.jpg` }),
     });
 
-  it("no product limit on any plan, the pilot included; a per-brand limit can still be set", async () => {
-    const b = await liveBrand(); // starter, active
+  it("pilots: up to 10 products; paid plans: no limit; a per-brand limit or 'no limit' can be set", async () => {
+    const b = await liveBrand(); // starter, active, 1 product
     await env.DB.prepare("UPDATE accounts SET plan_id = 'pilot', status = 'pilot' WHERE id = ?").bind(b.id).run();
     const cookie = await portalCookie(b.email);
-    for (let i = 0; i < 14; i++) expect((await add(cookie, i)).status).toBe(200); // more than the old pilot limit of 10
+    for (let i = 0; i < 9; i++) expect((await add(cookie, i)).status).toBe(200); // 1 + 9 = 10
+    expect((await add(cookie, 9)).status).toBe(400); // the 11th is refused in a pilot
     const list = (await (await exports.default.fetch("https://api.test/portal-api/products", { headers: { cookie } })).json()) as { maxProducts: number | null };
-    expect(list.maxProducts).toBeNull();
+    expect(list.maxProducts).toBe(10);
 
+    // A pilot brand set to "no limit" in the admin (Havva, Nadiz) can keep adding, and sees no limit.
+    await post(`/accounts/${b.id}/product-limit`, { limit: 10_000 });
+    expect((await add(cookie, 50)).status).toBe(200);
+    const after = (await (await exports.default.fetch("https://api.test/portal-api/products", { headers: { cookie } })).json()) as { maxProducts: number | null };
+    expect(after.maxProducts).toBeNull();
+
+    // Paid plan: no limit by default; a per-brand limit still works.
+    await post(`/accounts/${b.id}/product-limit`, { limit: null });
     await env.DB.prepare("UPDATE accounts SET plan_id = 'starter', status = 'active' WHERE id = ?").bind(b.id).run();
-    // 1 seeded + 14 added = 15 products. A per-brand limit of 15 stops the next one.
-    await post(`/accounts/${b.id}/product-limit`, { limit: 15 });
+    expect((await add(cookie, 60)).status).toBe(200); // 12 products
+    await post(`/accounts/${b.id}/product-limit`, { limit: 12 });
     expect((await add(cookie, 100)).status).toBe(400);
-    const selected = await env.DB.prepare("SELECT COUNT(*) AS n FROM products WHERE account_id = ? AND selected = 1").bind(b.id).first<{ n: number }>();
-    expect(selected!.n).toBe(15);
-    await post(`/accounts/${b.id}/product-limit`, { limit: null }); // back to the plan default: unlimited
-    expect((await add(cookie, 101)).status).toBe(200);
-
-    const pilot = await createAccount(env, { brandName: "Pilot", email: `p-${uniq()}@x.example`, plan: "starter" });
-    const pc = await portalCookie((await env.DB.prepare("SELECT email FROM users WHERE account_id = ?").bind(pilot.accountId).first<{ email: string }>())!.email);
-    for (let i = 0; i < 10; i++) await add(pc, i);
-    expect((await add(pc, 10)).status).toBe(200); // a new pilot brand is no longer stopped at 10 (18 Nov)
   });
 
   it("the pay page shows the InstaPay account name", async () => {

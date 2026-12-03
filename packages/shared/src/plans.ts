@@ -34,7 +34,7 @@ export const PLANS: Readonly<Record<PlanId, Plan>> = {
     name: "Founding pilot",
     monthlyPrice: 0,
     includedPreviews: 300,
-    maxProducts: null, // unlimited during the pilot (Asser, 18 Nov); the test budget still caps automatic tests
+    maxProducts: 10, // up to 10 products in a pilot (Asser, 3 Dec 2026; was unlimited from 18 Nov). Paid plans: no limit
     sizeFinder: false,
     extraPacks: false,
   },
@@ -73,7 +73,7 @@ export const EXTRA_PACK = {
 
 export const PILOT = {
   days: 14,
-  maxProducts: PLANS.pilot.maxProducts, // null = unlimited
+  maxProducts: PLANS.pilot.maxProducts,
   previews: PLANS.pilot.includedPreviews,
   setupFee: 0,
   cardRequired: false,
@@ -180,9 +180,13 @@ export function dailyCap(plan: Plan): number {
   return Math.ceil((plan.includedPreviews / days) * CAPS.perAccountDailyMultiple);
 }
 
+/** A per-brand limit this high means "no limit" (set from the admin: "Set product limit" → none). */
+export const NO_PRODUCT_LIMIT = 10_000;
+
 /** A brand's product limit: its own limit if Asser set one, else the plan's. null = no limit. */
 export function productLimit(planId: PlanId, override: number | null | undefined): number | null {
-  return override ?? PLANS[planId].maxProducts;
+  const limit = override ?? PLANS[planId].maxProducts;
+  return limit !== null && limit >= NO_PRODUCT_LIMIT ? null : limit;
 }
 
 /** Support chat (portal ↔ admin). The bot answers until a person from Garrab replies. */

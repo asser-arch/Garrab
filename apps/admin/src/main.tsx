@@ -788,12 +788,13 @@ function Access({ id }: { id: string }) {
         <button
           className="btn small ghost"
           onClick={async () => {
-            const v = prompt("Product limit for this brand (empty = plan default: pilot 10, paid plans unlimited):");
+            const v = prompt('Product limit for this brand. A number, "none" for no limit, or empty for the plan default (pilot 10, paid plans no limit):');
             if (v === null) return;
-            const limit = v.trim() === "" ? null : Number(v);
+            const t = v.trim().toLowerCase();
+            const limit = t === "" ? null : /^(none|no|unlimited|no limit|0)$/.test(t) ? 10000 : Number(t);
             if (limit !== null && !(limit >= 1)) return;
             await api(`/accounts/${id}/product-limit`, { limit });
-            alert(limit === null ? "Using the plan default." : `Limit set to ${limit}.`);
+            alert(limit === null ? "Using the plan default." : limit >= 10000 ? "No limit for this brand." : `Limit set to ${limit}.`);
           }}
         >
           Set product limit
