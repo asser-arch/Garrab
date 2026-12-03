@@ -314,8 +314,10 @@ async function addManual(env: Env, accountId: string, items: z.infer<typeof Manu
   const a = await env.DB.prepare("SELECT plan_id, max_products FROM accounts WHERE id = ?").bind(accountId).first<{ plan_id: PlanId; max_products: number | null }>();
   const max = productLimit(a?.plan_id ?? "pilot", a?.max_products);
   const have = (await env.DB.prepare("SELECT COUNT(*) AS c FROM products WHERE account_id = ? AND selected = 1").bind(accountId).first<{ c: number }>())?.c ?? 0;
+  // Every product is saved (so the brand sees its whole range); only as many as the plan allows are chosen
+  // for try-on. The rest wait, unticked, to be swapped in later.
   const room = max === null ? items.length : Math.max(0, max - have);
-  const take = items.slice(0, room);
+  const take = items;
   const refs = take.map(() => `manual:${ulid()}`);
   await saveProducts(
     env,
@@ -333,8 +335,9 @@ async function addManual(env: Env, accountId: string, items: z.infer<typeof Manu
       source: "manual",
     })),
   );
-  if (refs.length) {
-    await env.DB.batch(refs.map((r) => env.DB.prepare("UPDATE products SET selected = 1 WHERE account_id = ? AND external_ref = ?").bind(accountId, r)));
+  const chosen = refs.slice(0, room);
+  if (chosen.length) {
+    await env.DB.batch(chosen.map((r) => env.DB.prepare("UPDATE products SET selected = 1 WHERE account_id = ? AND external_ref = ?").bind(accountId, r)));
   }
   return take.length;
 }

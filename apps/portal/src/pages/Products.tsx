@@ -43,6 +43,10 @@ export function Products({
     const next = new Set(chosen);
     if (next.has(id)) next.delete(id);
     else if (max === null || next.size < max) next.add(id);
+    else {
+      setMsg(`You've chosen ${max}, the most your pilot includes. Untick one to choose this one instead.`);
+      return;
+    }
     setChosen(next);
   };
 
@@ -289,8 +293,9 @@ export function Products({
             </button>
           </div>
           <p className="small muted">
-            We picked the products with the most photos first. Swap or add
-            products any time; new ones are tested, then you approve them.
+            {max !== null
+              ? `We have ${list.length} of your products. Your ${me.account.plan === "pilot" ? "pilot" : "plan"} includes up to ${max} for try-on: we picked the ones with the most photos first. Swap them any time; new ones are tested, then you approve them.`
+              : "We picked the products with the most photos first. Swap or add products any time; new ones are tested, then you approve them."}
           </p>
           <div className="grid product-grid">
             {list.map((p) => (

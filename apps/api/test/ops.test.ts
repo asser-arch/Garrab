@@ -132,13 +132,17 @@ describe("Asser's answers (14 Nov): product limits, account name, test budget", 
     await env.DB.prepare("UPDATE accounts SET plan_id = 'pilot', status = 'pilot' WHERE id = ?").bind(b.id).run();
     const cookie = await portalCookie(b.email);
     for (let i = 0; i < 9; i++) expect((await add(cookie, i)).status).toBe(200); // 1 + 9 = 10
-    expect((await add(cookie, 9)).status).toBe(400); // the 11th is refused in a pilot
+    // The 11th is saved (the brand sees its whole range) but not chosen for try-on.
+    expect((await add(cookie, 9)).status).toBe(200);
+    const counts = async () => (await env.DB.prepare("SELECT COUNT(*) AS n, SUM(selected) AS chosen FROM products WHERE account_id = ?").bind(b.id).first<{ n: number; chosen: number }>())!;
+    expect(await counts()).toEqual({ n: 11, chosen: 10 });
     const list = (await (await exports.default.fetch("https://api.test/portal-api/products", { headers: { cookie } })).json()) as { maxProducts: number | null };
     expect(list.maxProducts).toBe(10);
 
     // A pilot brand set to "no limit" in the admin (Havva, Nadiz) can keep adding, and sees no limit.
     await post(`/accounts/${b.id}/product-limit`, { limit: 10_000 });
     expect((await add(cookie, 50)).status).toBe(200);
+    expect(await counts()).toEqual({ n: 12, chosen: 11 });
     const after = (await (await exports.default.fetch("https://api.test/portal-api/products", { headers: { cookie } })).json()) as { maxProducts: number | null };
     expect(after.maxProducts).toBeNull();
 
@@ -147,7 +151,8 @@ describe("Asser's answers (14 Nov): product limits, account name, test budget", 
     await env.DB.prepare("UPDATE accounts SET plan_id = 'starter', status = 'active' WHERE id = ?").bind(b.id).run();
     expect((await add(cookie, 60)).status).toBe(200); // 12 products
     await post(`/accounts/${b.id}/product-limit`, { limit: 12 });
-    expect((await add(cookie, 100)).status).toBe(400);
+    await add(cookie, 100);
+    expect((await counts()).chosen).toBe(12); // saved, not chosen
   });
 
   it("the pay page shows the InstaPay account name", async () => {
