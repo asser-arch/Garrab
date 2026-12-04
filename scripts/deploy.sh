@@ -63,8 +63,12 @@ fi
 # Product-test photos (two stock models, two stock rooms; scripts/fixtures.json, Pexels licence).
 # Uploaded on every deploy so a fresh environment can test products from its first brand.
 fx="${RUNNER_TEMP:-/tmp}/fixtures"; mkdir -p "$fx"
-node -e 'for (const f of require("./scripts/fixtures.json").fixtures) console.log(`${f.pexelsId} ${f.key}`)' | while read -r id key; do
-  if curl -sSfL --retry 3 -o "$fx/$(basename "$key")" "https://images.pexels.com/photos/$id/pexels-photo-$id.jpeg?h=2000&fm=jpg"; then
+# Each photo is either a Pexels id (downloaded) or a file kept in the repo ("file").
+node -e 'for (const f of require("./scripts/fixtures.json").fixtures) console.log(`${f.file ? "file:" + f.file : f.pexelsId} ${f.key}`)' | while read -r id key; do
+  if [ "${id#file:}" != "$id" ]; then got=1; cp "${id#file:}" "$fx/$(basename "$key")" || got=0
+  elif curl -sSfL --retry 3 -o "$fx/$(basename "$key")" "https://images.pexels.com/photos/$id/pexels-photo-$id.jpeg?h=2000&fm=jpg"; then got=1
+  else got=0; fi
+  if [ "$got" = 1 ]; then
     W api r2 object put "garrab-files-$ENV/$key" --file "$fx/$(basename "$key")" --content-type image/jpeg --remote >/dev/null && echo "test photo: $key"
   else
     echo "::warning::Couldn't download test photo $key (product tests need it)"

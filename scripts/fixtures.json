@@ -40,9 +40,8 @@
     },
     {
       "key": "fixtures/room-b.jpg",
-      "pexelsId": 19889132,
-      "page": "https://www.pexels.com/photo/interior-of-a-modern-minimalist-living-room-19889132/",
-      "desc": "Room B: full living room with floor, sofa, console and walls (rugs, lamps, décor)"
+      "file": "scripts/fixtures/room-b.jpg",
+      "desc": "Room B (Asser, 4 Dec 2026): warm neutral living room, linen sofa with cushions, round wooden side table, floor lamp, rug on wood floor, large plant (rugs, cushions, lamps, side tables, wall décor). Photo supplied by Garrab, kept in the repo."
     }
   ]
 }
