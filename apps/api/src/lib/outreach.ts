@@ -101,6 +101,8 @@ export async function outreachPreview(
     own?: { bytes: Uint8Array; type: string } | null;
     /** Home décor: the item's real size ("height 35 cm"), so the room preview keeps the scale. */
     size?: string | null;
+    /** Home décor: words from the product page (recognises bedding, etc.). */
+    description?: string;
   },
   deps: { tryon?: TryOnProvider } = {},
 ): Promise<{ ok: true; product: string; preview: string; fixture: string } | { ok: false; error: string }> {
@@ -134,7 +136,7 @@ export async function outreachPreview(
       product: {
         externalId: `outreach_${name}`,
         title: input.title,
-        description: "",
+        description: input.mode === "room" ? (input.description ?? "").slice(0, 900) : "",
         imageUrls: [productPhotoUrl(env, OUTREACH_ID, name)],
         includesHeadwear: false,
         synced: false,

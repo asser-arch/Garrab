@@ -6,6 +6,7 @@
  * Tests have their own budget per account (CAPS.onboardingTestBudgetUsd).
  */
 import { CAPS } from "@garrab/shared/plans";
+import { isBedding } from "../lib/bedding.js";
 import type { Env } from "../env.js";
 import { ulid } from "../lib/crypto.js";
 import { log } from "../lib/log.js";
@@ -31,16 +32,23 @@ export async function listFixtures(
   env: Env,
   kind: "person" | "room" = "person",
   models: TestModels | "all" = "women",
-  opts: { noVeil?: boolean } = {},
+  opts: { noVeil?: boolean; bedding?: boolean } = {},
 ): Promise<string[]> {
   const l = await env.FILES.list({ prefix: FIXTURE_PREFIX });
   const keys = l.objects
     .map((o) => o.key)
     .filter((k) => /\.(jpe?g|png|webp)$/i.test(k))
     .sort();
-  if (kind === "room") return keys.filter((k) => k.startsWith(`${FIXTURE_PREFIX}room-`)).slice(0, 2);
+  const notRoom = (k: string) => !k.startsWith(`${FIXTURE_PREFIX}room-`) && !k.startsWith(`${FIXTURE_PREFIX}bed-`);
+  if (kind === "room") {
+    const rooms = keys.filter((k) => k.startsWith(`${FIXTURE_PREFIX}room-`));
+    const beds = keys.filter((k) => k.startsWith(`${FIXTURE_PREFIX}bed-`));
+    if (models === "all") return [...rooms.slice(0, 2), ...beds.slice(0, 2)];
+    // Bedding is tested in the stock bedrooms (living rooms have no bed); everything else in the living rooms.
+    return (opts.bedding && beds.length ? beds : rooms).slice(0, 2);
+  }
   const men = keys.filter((k) => k.startsWith(`${FIXTURE_PREFIX}man-`));
-  const allWomen = keys.filter((k) => !k.startsWith(`${FIXTURE_PREFIX}room-`) && !k.startsWith(`${FIXTURE_PREFIX}man-`));
+  const allWomen = keys.filter((k) => notRoom(k) && !k.startsWith(`${FIXTURE_PREFIX}man-`));
   if (models === "all") return [...allWomen.slice(0, 3), ...men.slice(0, 2)];
   // A product that shows skin is never put on the veiled model (if every woman were veiled, keep them).
   const unveiled = allWomen.filter((k) => !VEILED_FIXTURES.has(k));
@@ -52,9 +60,10 @@ export async function listFixtures(
 
 /** "Woman A", "Man B", "Room A" for a stock photo key. */
 export function fixtureLabel(key: string): string {
-  const m = /fixtures\/(model|man|room)-([a-z])/i.exec(key);
+  const m = /fixtures\/(model|man|room|bed)-([a-z])/i.exec(key);
   if (!m) return "Model";
-  return `${m[1] === "man" ? "Man" : m[1] === "room" ? "Room" : "Woman"} ${m[2]!.toUpperCase()}`;
+  const kind = { man: "Man", room: "Room", bed: "Bedroom", model: "Woman" }[m[1]!.toLowerCase()] ?? "Model";
+  return `${kind} ${m[2]!.toUpperCase()}`;
 }
 
 async function testSpendMicroUsd(env: Env, accountId: string): Promise<number> {
@@ -127,7 +136,7 @@ export async function testProduct(
     }
     noVeil = reveals !== 0;
   }
-  const all = await listFixtures(env, mode, models, { noVeil });
+  const all = await listFixtures(env, mode, models, { noVeil, bedding: mode === "room" && isBedding(product.title, product.description) });
   if (all.length === 0) return "no_fixtures";
   // Big catalogues: one test preview per product (half the cost). Products alternate between the test
   // models/rooms, so the brand still sees both across its catalogue.

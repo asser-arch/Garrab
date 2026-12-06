@@ -8,6 +8,7 @@ import { workerFetch } from "../lib/http.js";
 import type { Env } from "../env.js";
 import { isLocal } from "../env.js";
 import { toBase64 } from "./google.js";
+import { isBedding } from "../lib/bedding.js";
 
 export interface Score {
   garment_preserved: number;
@@ -111,6 +112,10 @@ export class GeminiScorer implements ScoringProvider {
                 product ? "Image 1 is the product photo. Image 2 is the room preview." : "The image is the room preview."
               } Score strictly. For "garment_preserved" judge the item's colour, pattern and material; for "plausible_fit" judge whether it sits in the room at a believable size and position.${
                 input.size ? ` Its real size is ${input.size}: compared with the furniture (a sofa seat is about 45 cm high, a door about 200 cm), a clearly wrong scale cannot score above 2 for plausible_fit or above 3 overall.` : ""
+              }${
+                isBedding(input.title)
+                  ? " This is bedding: it must dress the bed (on the mattress, duvet and pillows), matching the product's pattern and colour and fitting that bed. Bedding not on the bed, or the old bedding still showing, cannot score above 2 for plausible_fit."
+                  : ""
               } A preview where the room itself is distorted cannot score above 3 overall.`
             : `You are checking an AI virtual try-on result for a small fashion shop. Product: "${input.title}". ${
                 product ? "Image 1 is the product photo. Image 2 is the try-on result on a stock model." : "The image is the try-on result on a stock model."

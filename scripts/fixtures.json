@@ -42,6 +42,18 @@
       "key": "fixtures/room-b.jpg",
       "file": "scripts/fixtures/room-b.jpg",
       "desc": "Room B (Asser, 4 Dec 2026): warm neutral living room, linen sofa with cushions, round wooden side table, floor lamp, rug on wood floor, large plant (rugs, cushions, lamps, side tables, wall décor). Photo supplied by Garrab, kept in the repo."
+    },
+    {
+      "key": "fixtures/bed-a.jpg",
+      "pexelsId": 6603474,
+      "page": "https://www.pexels.com/photo/6603474/",
+      "desc": "Bedroom A: double bed seen from the front, white bedding and pillows, soft beige wall (bed linen, duvet covers, bedspreads, pillowcases, throws)"
+    },
+    {
+      "key": "fixtures/bed-b.jpg",
+      "pexelsId": 27638174,
+      "page": "https://www.pexels.com/photo/27638174/",
+      "desc": "Bedroom B: full double bed at an angle, white quilt, warm wooden wall and floor (bed linen, duvet covers, bedspreads)"
     }
   ]
 }

@@ -603,7 +603,7 @@ admin.post("/outreach/preview", async (c) => {
     if (!type) return c.json({ error: "not_an_image", reason: "Use a JPG, PNG, WEBP or iPhone (HEIC) photo of the person or room." }, 415);
     own = { bytes, type };
   }
-  const r = await outreachPreview(c.env, { product, title, mode, fixture, own, size });
+  const r = await outreachPreview(c.env, { product, title, mode, fixture, own, size, description: pageText });
   await audit(c.env, null, c.get("admin"), "outreach_preview", r.ok ? "made" : r.error, { title, mode, size });
   return r.ok ? c.json({ ...r, size, sizeFrom: typedSize ? "you" : pageSize ? "page" : null }) : c.json({ error: "failed", reason: r.error }, 502);
 });
