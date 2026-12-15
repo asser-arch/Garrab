@@ -26,6 +26,10 @@ export interface BrandFacts {
   pilotEndsAt: string | null;
   website: string | null;
   liveProducts: number;
+  /** This brand's own price situation (founding brand, own price), or null. */
+  pricing?: string | null;
+  /** The founding offer while it is open (for new brands), or null. */
+  offer?: string | null;
 }
 
 export interface SupportBot {
@@ -68,6 +72,8 @@ export function supportPrompt(facts: BrandFacts, history: ChatLine[]): string {
     "THIS BRAND",
     `Name: ${facts.name}. Type: ${facts.category === "home" ? "home décor (room preview)" : "fashion (try-on on a person)"}. Account status: ${facts.status}. Plan: ${facts.plan}. Setup step: ${facts.step}.`,
     `Pilot ends: ${facts.pilotEndsAt ? facts.pilotEndsAt.slice(0, 10) : "not started"}. Website: ${facts.website ?? "none"}. Products live for try-on: ${facts.liveProducts}.`,
+    ...(facts.pricing ? [`This brand's price: ${facts.pricing}`] : []),
+    ...(facts.offer ? ["", "CURRENT OFFER (only while open)", facts.offer] : []),
     "",
     "CONVERSATION (oldest first)",
     ...history.slice(-12).map((m) => `${m.sender === "brand" ? "Brand" : "Garrab"}: ${m.body.slice(0, 1200)}`),

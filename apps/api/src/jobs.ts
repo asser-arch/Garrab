@@ -4,7 +4,8 @@
  * Every job is idempotent. Each run is recorded in cron_runs (shown in the admin status line).
  */
 import { PILOT, PLANS, TIMINGS } from "@garrab/shared/plans";
-import { accountFacts, billingRun, ensurePlanInvoice, monthlyPrice, payUrl, prepaidInvoice, reconcileAccount } from "./billing/ledger.js";
+import { accountFacts, billingPlan, billingRun, ensurePlanInvoice, payUrl, prepaidInvoice, reconcileAccount } from "./billing/ledger.js";
+import { accountPrice, foundingSummary, foundingSweep, paidMonths, termsFor } from "./billing/offer.js";
 import { pingPendingClaims } from "./billing/instapay.js";
 import { emails } from "./emails.js";
 import type { Env } from "./env.js";
@@ -14,6 +15,7 @@ import { sendOnce } from "./lib/email.js";
 import { log } from "./lib/log.js";
 import { alert, transitionStatus } from "./lib/ops.js";
 import { cairoClock, cairoDay, nowIso } from "./lib/time.js";
+import { addDays, daysBetween } from "./billing/dates.js";
 import { buildReport } from "./lib/report.js";
 import { reportEmail } from "./reportEmail.js";
 import { importForAccount } from "./onboarding/import.js";
@@ -68,6 +70,8 @@ export const pilotClock: JobFn = async (env, now) => {
     const facts = day >= PILOT.emailDays.endingSoon ? await accountFacts(env, a.id) : null;
     const prepaid = await prepaidInvoice(env, a.id); // already paid for the months after the pilot
     const payLink = facts && !prepaid ? payUrl(env, (await ensurePlanInvoice(env, facts, now)).pay_token) : portalUrl(env, "/billing");
+    const price = facts ? (await accountPrice(env, facts, billingPlan(facts))).amount : PLANS[a.target_plan_id ?? "starter"].monthlyPrice;
+    const founding = facts ? (await foundingSummary(env, facts, billingPlan(facts)))?.note ?? null : null;
     const c = await counters(env, a.id, cairoDay(new Date(a.pilot_started_at)));
     const used = (await env.DB.prepare("SELECT used FROM cycle_usage WHERE account_id = ? AND cycle_start = ?").bind(a.id, a.cycle_start).first<{ used: number }>())?.used ?? 0;
     const plan = a.target_plan_id ?? "starter";
@@ -92,7 +96,7 @@ export const pilotClock: JobFn = async (env, now) => {
         });
     }
     if (day >= PILOT.emailDays.endingSoon && !prepaid)
-      await sendOnce(env, { accountId: a.id, template: "pilot_day_12", dedupeKey: `pilot_day_12:${a.id}`, msg: emails.pilotDay12(user.email, plan, payLink, monthlyPrice(facts ?? {}, plan)) });
+      await sendOnce(env, { accountId: a.id, template: "pilot_day_12", dedupeKey: `pilot_day_12:${a.id}`, msg: emails.pilotDay12(user.email, plan, payLink, price, founding) });
     // Day 14: the final results, same branded report, with the pay link.
     if (day >= PILOT.emailDays.results) {
       const r = await buildReport(env, a.id, cairoDay(new Date(a.pilot_started_at)), cairoDay(now));
@@ -108,7 +112,7 @@ export const pilotClock: JobFn = async (env, now) => {
             endsOn: null,
             planLine: prepaid
               ? `You've already paid: your ${PLANS[prepaid.plan_id ?? plan].name} plan starts on ${prepaid.period_start} and runs until ${prepaid.period_end}. Thank you!`
-              : `To keep try-on running, the ${PLANS[plan].name} plan is ${(monthlyPrice(facts ?? {}, plan) / 100).toLocaleString("en-US")} EGP a month, paid before each month. No minimum term.`,
+              : `To keep try-on running, the ${PLANS[plan].name} plan is ${(price / 100).toLocaleString("en-US")} EGP a month, paid before each month. No minimum term.${founding ? ` ${founding}` : ""}`,
           }),
         });
     }
@@ -186,6 +190,36 @@ export const restoreCapPaused: JobFn = async (env) => {
   }
 };
 
+/**
+ * Founding offer, daily: release reservations not live in 21 days, end founding status for cancelled or
+ * archived brands, and 14 days before a founding brand's 4th paid month, tell it the price that follows.
+ */
+const foundingDaily: JobFn = async (env, now) => {
+  await foundingSweep(env, now);
+  const today = cairoDay(now);
+  const rows = await env.DB.prepare(
+    "SELECT id FROM accounts WHERE pricing_lock IS NOT NULL AND founding_lost_at IS NULL AND paid_through IS NOT NULL AND status IN ('active','past_due') LIMIT 500",
+  ).all<{ id: string }>();
+  for (const r of rows.results) {
+    const a = await accountFacts(env, r.id);
+    const terms = a ? await termsFor(env, a.offer_id) : null;
+    if (!a || !terms || (await paidMonths(env, a.id)) !== terms.introMonths) continue;
+    const changes = addDays(a.paid_through!, 1);
+    if (daysBetween(today, changes) > 14 || daysBetween(today, changes) < 0) continue;
+    const plan = billingPlan(a);
+    const now3 = await accountPrice(env, a, plan, terms.introMonths);
+    const next = await accountPrice(env, a, plan, terms.introMonths + 1);
+    const user = await env.DB.prepare("SELECT email FROM users WHERE account_id = ? ORDER BY created_at LIMIT 1").bind(a.id).first<{ email: string }>();
+    if (user)
+      await sendOnce(env, {
+        accountId: a.id,
+        template: "founding_ending",
+        dedupeKey: `founding_ending:${a.id}`,
+        msg: emails.foundingEnding(user.email, now3.amount, next.amount, changes, terms.lifetimeDiscountBp / 100, portalUrl(env, "/billing")),
+      });
+  }
+};
+
 const EVERY_TICK: Record<string, JobFn> = {
   retry_busy_tests: retryBusyTests,
   restore_cap_paused: restoreCapPaused,
@@ -202,6 +236,7 @@ export const DAILY: Record<string, { at: [number, number]; fn: JobFn }> = {
   stuck_detector: { at: [6, 0], fn: stuckDetector },
   digest: { at: [8, 30], fn: (env, now) => sendDigest(env, now) },
   pilot_clock: { at: [9, 0], fn: pilotClock },
+  founding: { at: [9, 30], fn: foundingDaily },
 };
 
 /** Admin "run now" for a daily job (records a cron_runs row like the schedule does). */

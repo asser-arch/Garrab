@@ -1,4 +1,5 @@
 import type { Env } from "../env.js";
+import { reserveFounding } from "../billing/offer.js";
 import { randomToken, sha256Hex, ulid } from "./crypto.js";
 import { getSetting, originHost } from "./db.js";
 
@@ -94,6 +95,8 @@ export async function createAccount(env: Env, a: NewAccount): Promise<{ accountI
   ];
   if (host) stmts.push(env.DB.prepare("INSERT OR IGNORE INTO domains (id, account_id, host) VALUES (?, ?, ?)").bind(ulid(), accountId, host));
   await env.DB.batch(stmts);
+  // Founding offer: reserve it while the offer is open (the seat itself is given at "pilot live").
+  await reserveFounding(env, accountId);
   return { accountId, userId, created: true };
 }
 

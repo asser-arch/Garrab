@@ -7,6 +7,7 @@
  * call from anywhere: queue jobs, the 15-minute sweep, portal actions, admin buttons.
  * Every step can be overridden by the admin (audit-logged).
  */
+import { claimSeat, foundingLine } from "../billing/offer.js";
 import { CONTENT_RULES_REASON } from "./tests.js";
 import { OnboardingStep } from "@garrab/shared";
 import { PILOT } from "@garrab/shared/plans";
@@ -170,7 +171,7 @@ export async function advance(env: Env, accountId: string, deps: AdvanceDeps = {
         const u = await userId(env, acc.id);
         if (!u) return acc.onboarding_step;
         const { link, code } = await createSignIn(env, u.id, u.email);
-        await sendOnce(env, { accountId: acc.id, template: "welcome", dedupeKey: `welcome:${acc.id}`, msg: emails.welcome(u.email, acc.name, link, code) });
+        await sendOnce(env, { accountId: acc.id, template: "welcome", dedupeKey: `welcome:${acc.id}`, msg: emails.welcome(u.email, acc.name, link, code, await foundingLine(env, acc.id)) });
         await moveStep(env, acc, "account_created");
         break;
       }
@@ -316,6 +317,8 @@ async function goLive(env: Env, acc: Acc): Promise<void> {
     ),
   ]);
   invalidateStatus(acc.id);
+  // Founding offer: the reservation becomes seat #N now, while seats are left.
+  await claimSeat(env, acc.id);
   const u = await userId(env, acc.id);
   const first = await env.DB.prepare("SELECT id FROM products WHERE account_id = ? AND enabled = 1 AND approved = 1 ORDER BY updated_at LIMIT 1")
     .bind(acc.id)
@@ -325,7 +328,7 @@ async function goLive(env: Env, acc: Acc): Promise<void> {
       accountId: acc.id,
       template: "pilot_day_1",
       dedupeKey: `pilot_day_1:${acc.id}`,
-      msg: emails.pilotDay1(u.email, portalUrl(env), { hosted: `${env.APP_ORIGIN}/t/${acc.slug}/${first?.id ?? ""}` }),
+      msg: emails.pilotDay1(u.email, portalUrl(env), { hosted: `${env.APP_ORIGIN}/t/${acc.slug}/${first?.id ?? ""}` }, await foundingLine(env, acc.id)),
     });
 }
 

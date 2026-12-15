@@ -1,5 +1,8 @@
 import { ContactRequest, HEARD_FROM_LABEL, LeadForm } from "@garrab/shared";
+import { PLANS, SETUP_FEE } from "@garrab/shared/plans";
+import { priceFor } from "@garrab/shared/pricing";
 import { Hono } from "hono";
+import { offerState } from "../billing/offer.js";
 import type { Env } from "../env.js";
 import { createAccount } from "../lib/accounts.js";
 import { ulid } from "../lib/crypto.js";
@@ -75,7 +78,7 @@ start.post("/start", async (c) => {
       ip: c.req.header("cf-connecting-ip") ?? null,
       userAgent: c.req.header("user-agent")?.slice(0, 400) ?? null,
       fbp: str(raw.fbp, /^fb\.\d\.\d+\.\d+$/),
-      fbc: str(raw.fbc, /^fb\.\d\.\d+\.[A-Za-z0-9_-]{1,500}$/),
+      fbc: str(raw.fbc, /^fb\.\d\.\d+\.[A-Za-z0-9_-]{1,512}$/),
     });
     if (c.env.ENVIRONMENT === "test") await work;
     else c.executionCtx.waitUntil(work);
@@ -130,4 +133,33 @@ start.post("/contact", async (c) => {
     `Call-back request: ${f.name}${f.brand ? ` (${f.brand})` : ""}, WhatsApp ${f.whatsapp}${referrer ? `, via ${referrer.name}` : ""}.`,
   );
   return c.json({ ok: true });
+});
+
+/**
+ * GET /v1/offer — the founding offer for public pages (landing banner and prices, /start box). Computed live,
+ * so closing the offer in the admin, or the last seat going, removes it everywhere within a minute.
+ * The seat count is only shown once 25 or fewer seats are left (so it never looks empty).
+ */
+start.get("/offer", async (c) => {
+  c.header("Cache-Control", "public, max-age=30");
+  const o = await offerState(c.env);
+  if (!o?.open) return c.json({ open: false });
+  const plan = (p: "starter" | "growth") => {
+    const list = PLANS[p].monthlyPrice;
+    return { list, intro: priceFor({ pricing_lock: o.code }, p, 1, o.terms).amount, after: priceFor({ pricing_lock: o.code }, p, o.terms.introMonths + 1, o.terms).amount };
+  };
+  return c.json({
+    open: true,
+    name: o.name,
+    endsAt: o.endsAt,
+    seatCap: o.seatCap,
+    seatsLeft: o.seatsLeft,
+    showSeats: o.seatsLeft <= 25,
+    introMonths: o.terms.introMonths,
+    pct: o.terms.lifetimeDiscountBp / 100,
+    setupFee: SETUP_FEE,
+    starter: plan("starter"),
+    growth: plan("growth"),
+    copy: { bannerEn: o.copy.banner_en ?? "", bannerAr: o.copy.banner_ar ?? "" },
+  });
 });

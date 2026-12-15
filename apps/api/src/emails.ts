@@ -33,7 +33,7 @@ function msg(to: string, subject: string, title: string, paras: string[], cta?: 
 export const egpText = (piastres: number): string => `${(piastres / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })} EGP`;
 
 export const emails = {
-  welcome: (to: string, brand: string, link: string, code?: string): EmailMessage =>
+  welcome: (to: string, brand: string, link: string, code?: string, founding?: string | null): EmailMessage =>
     msg(
       to,
       `Welcome to Garrab, ${brand}`,
@@ -44,6 +44,7 @@ export const emails = {
           ? `Tap the button below to sign in, or enter this code on the sign-in page: ${code.slice(0, 3)} ${code.slice(3)}. Both work once within 15 minutes; after that you stay signed in for 60 days on that device.`
           : "Tap the button below to sign in. It works once within 15 minutes; after that you stay signed in for 60 days on that device.",
         "You'll approve every product before anything goes live.",
+        ...(founding ? [founding] : []),
       ],
       { label: "Open my Garrab Portal", url: link },
     ),
@@ -115,7 +116,7 @@ export const emails = {
       url: portal,
     }),
 
-  pilotDay1: (to: string, portal: string, links: { hosted: string }): EmailMessage =>
+  pilotDay1: (to: string, portal: string, links: { hosted: string }, founding?: string | null): EmailMessage =>
     msg(
       to,
       "Your 14-day Garrab pilot has started",
@@ -124,6 +125,7 @@ export const emails = {
         `For the next ${PILOT.days} days shoppers can see your products on themselves. You have ${PILOT.previews} previews for the pilot.`,
         "Tips: share your try-on link in your Instagram bio and stories, and reply to WhatsApp questions with it.",
         `Example link: ${links.hosted}`,
+        ...(founding ? [founding] : []),
       ],
       { label: "See my portal", url: portal },
     ),
@@ -137,16 +139,29 @@ export const emails = {
       { label: "See details", url: portal },
     ),
 
-  pilotDay12: (to: string, plan: PlanId, payUrl: string, price: number = PLANS[plan].monthlyPrice): EmailMessage =>
+  pilotDay12: (to: string, plan: PlanId, payUrl: string, price: number = PLANS[plan].monthlyPrice, founding: string | null = null): EmailMessage =>
     msg(
       to,
       "Your pilot ends in 2 days",
       "Keep try-on running",
       [
         `Your pilot ends in 2 days. To keep it running, the ${PLANS[plan].name} plan is ${(price / 100).toLocaleString("en-US")} EGP a month, paid before each month. No minimum term.`,
+        ...(founding ? [founding] : []),
         `If you don't continue, try-on switches off ${BILLING.graceDays} days after the pilot ends. Nothing else on your shop changes.`,
       ],
       { label: "Continue my plan", url: payUrl },
+    ),
+
+  foundingEnding: (to: string, now: number, next: number, from: string, pct: number, portal: string): EmailMessage =>
+    msg(
+      to,
+      "Your founding price changes soon",
+      "Your founding months end soon",
+      [
+        `Your founding price of ${egpText(now)} a month ends on ${from}. From then you pay ${egpText(next)} a month: your ${pct}% founding discount, for as long as you stay with Garrab.`,
+        "Nothing else changes, and you don't need to do anything.",
+      ],
+      { label: "See billing", url: portal },
     ),
 
   // ------------------------------------------------------------------ billing

@@ -2,6 +2,7 @@
  * Support chat: one conversation per brand. Brand writes in the portal, Garrab support answers in the
  * admin. Until a person answers, the bot replies (at most SUPPORT.botReplies times per conversation).
  */
+import { foundingLine, offerState } from "../billing/offer.js";
 import { CAPS, PLANS, SUPPORT, type PlanId } from "@garrab/shared/plans";
 import { isLocal, type Env } from "../env.js";
 import { ulid } from "./crypto.js";
@@ -90,7 +91,17 @@ async function brandFacts(env: Env, account: AccountRow): Promise<BrandFacts> {
     pilotEndsAt: a?.pilot_ends_at ?? null,
     website: a?.website ?? null,
     liveProducts: live?.n ?? 0,
+    pricing: await foundingLine(env, account.id),
+    offer: await offerFact(env),
   };
+}
+
+async function offerFact(env: Env): Promise<string | null> {
+  const o = await offerState(env);
+  if (!o?.open) return null;
+  const end = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Cairo" }).format(new Date(o.endsAt));
+  const e = (p: number): string => `${(p / 100).toLocaleString("en-US")} EGP`;
+  return `${o.name}: brands whose account is created by ${end}, first ${o.seatCap} brands to go live (${o.seatsLeft} seats left). Free setup; ${e(o.terms.intro.starter)} a month on Starter or ${e(o.terms.intro.growth)} on Growth for the first ${o.terms.introMonths} paid months, then ${o.terms.lifetimeDiscountBp / 100}% off the list price for as long as they stay. Extra previews keep their normal price.`;
 }
 
 /** Global daily AI spend cap (the same one as try-ons). Only checked, never switches try-on off. */

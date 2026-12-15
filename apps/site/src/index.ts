@@ -93,18 +93,75 @@ const LANDING_FILES = new Set([
   "/favicon.ico", "/favicon.svg", "/favicon-32.png", "/apple-touch-icon.png", "/email-logo.png", "/email-logo-dark.png",
 ]);
 
+interface PublicOffer {
+  open: boolean;
+  endsAt: string;
+  seatCap: number;
+  seatsLeft: number;
+  showSeats: boolean;
+  introMonths: number;
+  pct: number;
+  setupFee: number;
+  starter: { list: number; intro: number; after: number };
+  growth: { list: number; intro: number; after: number };
+  copy: { bannerEn: string; bannerAr: string };
+}
+
+/** The live founding offer from the API (null when closed or unreachable: the page then shows list prices). */
+async function publicOffer(req: Request, env: Env): Promise<PublicOffer | null> {
+  try {
+    const r = await forward(new Request(req.url, { method: "GET" }), env, "/v1/offer");
+    if (!r.ok) return null;
+    const o = (await r.json()) as PublicOffer;
+    return o.open ? o : null;
+  } catch {
+    return null;
+  }
+}
+
+const escHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/** Banner, crossed-out prices, founding prices and the deadline, in the page's language. */
+function applyOffer(html: string, o: PublicOffer | null, ar: boolean, startUrl: string): string {
+  if (!o) return html.replace("<!--OFFER_BANNER-->", "").replace("<!--OFFER_NOTE-->", "");
+  const n = (piastres: number): string => (piastres / 100).toLocaleString(ar ? "ar-EG" : "en-US");
+  const num = (x: number): string => x.toLocaleString(ar ? "ar-EG" : "en-US");
+  const deadline = new Intl.DateTimeFormat(ar ? "ar-EG" : "en-GB", { day: "numeric", month: "long", timeZone: "Africa/Cairo" }).format(new Date(o.endsAt));
+  const seats = o.showSeats
+    ? `<span class="seats">${ar ? `فاضل ${num(o.seatsLeft)} من ${num(o.seatCap)} مكان` : `${o.seatsLeft} of ${o.seatCap} founding spots left`}</span>`
+    : "";
+  const banner = `<div class="offer-banner" role="note"><div class="wrap"><span>${escHtml(ar ? o.copy.bannerAr : o.copy.bannerEn)}</span>${seats}<a href="${startUrl}">${ar ? "ابدأ التجربة ببلاش" : "Start your free pilot"}</a></div></div>`;
+  const note = ar
+    ? `<p class="offer-note">عرض المؤسسين لحد ${deadline}: التركيب ببلاش (بدل ${n(o.setupFee)} جنيه)، وأسعار المؤسسين أول ${num(o.introMonths)} شهور، وبعدها خصم ${num(o.pct)}٪ على طول. لأول ${num(o.seatCap)} براند.${seats ? ` ${seats}` : ""}</p>`
+    : `<p class="offer-note">Founding offer until ${deadline}: free setup (normally ${n(o.setupFee)} EGP), founding prices for your first ${o.introMonths} months, then ${o.pct}% off for as long as you stay. For the first ${o.seatCap} brands.${seats ? ` ${seats}` : ""}</p>`;
+  let out = html.replace("<!--OFFER_BANNER-->", banner).replace("<!--OFFER_NOTE-->", note);
+  for (const plan of ["starter", "growth"] as const) {
+    const p = o[plan];
+    const price = `<p class="price" data-plan="${plan}"><s>${n(p.list)}</s> ${n(p.intro)} <span>${ar ? "جنيه / شهر" : "EGP / month"}</span></p><p class="small founding-line">${
+      ar
+        ? `سعر المؤسسين أول ${num(o.introMonths)} شهور، وبعدها ${n(p.after)} جنيه (خصم ${num(o.pct)}٪ على طول).`
+        : `Founding price for your first ${o.introMonths} months, then ${n(p.after)} EGP (${o.pct}% off for as long as you stay).`
+    }</p>`;
+    out = out.replace(new RegExp(`<p class="price" data-plan="${plan}">[\\s\\S]*?</p>`), price);
+  }
+  return out;
+}
+
 async function landingPage(req: Request, env: Env, file: string, indexable: boolean): Promise<Response> {
   const res = await env.ASSETS.fetch(new Request(new URL(file, req.url)));
+  const startUrl = `https://${env.APP_HOST ?? new URL(req.url).host}/start`;
+  const html = applyOffer(await res.text(), await publicOffer(req, env), file.includes("-ar"), startUrl);
   const headers: Record<string, string> = {
     ...BASE_HEADERS,
     "content-type": "text/html; charset=utf-8",
-    "cache-control": "public, max-age=300",
+    // Short, so closing the offer in the admin reaches visitors within a minute.
+    "cache-control": "public, max-age=60",
     "content-security-policy": pageCsp(env, "", true),
     // Keep the referrer for outbound links from marketing pages (WhatsApp, the app) — still nothing sensitive here.
     "referrer-policy": "strict-origin-when-cross-origin",
   };
   if (!indexable) headers["x-robots-tag"] = "noindex"; // staging/dev copies must never compete with garrabb.com
-  return new Response(res.body, { headers });
+  return new Response(html, { headers });
 }
 
 async function landingFile(req: Request, env: Env): Promise<Response> {
@@ -188,6 +245,7 @@ export default {
     if (payPdf) return forward(req, env, `/v1/pay/${payPdf[1]}/pdf`);
     if (p === "/api/start" && req.method === "POST") return forward(req, env, "/v1/start");
     if (p === "/api/contact" && req.method === "POST") return forward(req, env, "/v1/contact");
+    if (p === "/api/offer" && req.method === "GET") return forward(req, env, "/v1/offer");
     if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
 
     const cfg = { api: env.API_ORIGIN, turnstileSiteKey: env.TURNSTILE_SITE_KEY };

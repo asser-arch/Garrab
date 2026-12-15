@@ -66,6 +66,17 @@ export type PaidPlanId = (typeof PAID_PLAN_IDS)[number];
 
 export const SETUP_FEE = egp(1500);
 
+/**
+ * Ramadan-Ready Founding Offer defaults (Asser, 15 Dec 2026). The live terms are stored in D1 (`offers`) and
+ * edited in the admin; these are the starting values. Founding months: Starter 3,500, Growth 6,000; then the
+ * list price less 10% for as long as the brand stays. Setup fee waived.
+ */
+export const FOUNDING_2027_DEFAULT = {
+  introMonths: 3,
+  intro: { starter: egp(3500), growth: egp(6000) },
+  lifetimeDiscountBp: 1000,
+} as const;
+
 export const EXTRA_PACK = {
   previews: 100,
   price: egp(800),

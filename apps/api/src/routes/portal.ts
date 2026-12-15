@@ -31,7 +31,8 @@ import { setProductSize } from "../lib/dimensions.js";
 import { sendOnce } from "../lib/email.js";
 import { saveProducts, guessKind } from "../onboarding/import.js";
 import { CONTENT_RULES_REASON, FAILED_REASON, retryBusyProducts } from "../onboarding/tests.js";
-import { accountFacts, billingPlan, createInvoice, ensurePlanInvoice, monthlyPrice, payUrl, pdfUrl } from "../billing/ledger.js";
+import { accountFacts, billingPlan, createInvoice, ensurePlanInvoice, payUrl, pdfUrl } from "../billing/ledger.js";
+import { accountPrice, foundingSummary, offerState } from "../billing/offer.js";
 import { cycleStartOf } from "../lib/metering.js";
 import { cairoDay } from "../lib/time.js";
 import { STEPS, STEP_LABEL, advance, checkInstall, confirmApproval, decideProduct, type Step } from "../onboarding/machine.js";
@@ -545,9 +546,18 @@ portal.get("/billing", async (c) => {
     .first();
   const cycle = cycleStartOf(a);
   const usage = await c.env.DB.prepare("SELECT used, included, extra FROM cycle_usage WHERE account_id = ? AND cycle_start = ?").bind(id, cycle).first<{ used: number; included: number; extra: number }>();
+  const bp = billingPlan(a);
+  const price = await accountPrice(c.env, a, bp);
+  const f = await foundingSummary(c.env, a, bp);
+  // Brand reserved founding but the seats ran out before it went live: it sees normal prices before paying.
+  const offer = !f && !a.paid_through ? await offerState(c.env) : null;
   return c.json({
     status: a.status,
-    plan: { name: plan.name, price: monthlyPrice(a, billingPlan(a)), previews: plan.includedPreviews },
+    plan: { name: plan.name, price: price.amount, listPrice: price.list, priceLabel: price.label, previews: plan.includedPreviews },
+    founding: f
+      ? { seat: f.seat, now: f.next.amount, after: f.after.amount, list: f.next.list, introMonths: f.introMonths, month: f.next.cycle, changesOn: f.changesOn, pct: f.pct, note: f.note }
+      : null,
+    offerOpen: offer?.open ?? false,
     paidThrough: a.paid_through,
     pilotEndsAt: a.pilot_ends_at,
     cancelAtPeriodEnd: a.cancel_at_period_end === 1,

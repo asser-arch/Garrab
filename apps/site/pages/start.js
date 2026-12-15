@@ -14,6 +14,34 @@
   }
   if (document.readyState === "complete") renderTs(); else window.addEventListener("load", renderTs);
 
+  // Founding offer (live from the API): box above the form, and what they'd pay under the plan picker.
+  var offer = null;
+  var egp = function (p) { return (p / 100).toLocaleString("en-US") + " EGP"; };
+  function summary() {
+    var el = document.getElementById("plan-summary");
+    if (!offer) { el.hidden = true; return; }
+    var p = offer[document.getElementById("plan").value] || offer.starter;
+    el.textContent = "With the founding offer you'd pay " + egp(p.intro) + " a month for your first " + offer.introMonths +
+      " paid months, then " + egp(p.after) + " a month from month " + (offer.introMonths + 1) + " (" + offer.pct + "% off for as long as you stay). No setup fee. The pilot is free either way.";
+    el.hidden = false;
+  }
+  document.getElementById("plan").addEventListener("change", summary);
+  fetch("/api/offer").then(function (r) { return r.ok ? r.json() : null; }).then(function (o) {
+    if (!o || !o.open) return;
+    offer = o;
+    var box = document.getElementById("offer");
+    var end = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", timeZone: "Africa/Cairo" }).format(new Date(o.endsAt));
+    var h = document.createElement("strong");
+    h.textContent = "Founding offer, until " + end;
+    var t = document.createElement("p");
+    t.textContent = "Free setup (normally " + egp(o.setupFee) + "), then " + egp(o.starter.intro) + " a month instead of " + egp(o.starter.list) +
+      " for your first " + o.introMonths + " months on Starter, and " + o.pct + "% off for as long as you stay. For the first " + o.seatCap + " brands.";
+    box.appendChild(h); box.appendChild(t);
+    if (o.showSeats) { var s = document.createElement("p"); s.className = "seats"; s.textContent = o.seatsLeft + " of " + o.seatCap + " founding spots left"; box.appendChild(s); }
+    box.hidden = false;
+    summary();
+  }).catch(function () { /* the form works without it */ });
+
   // "Leave your number and we'll call you."
   var cb = document.getElementById("callback");
   var cbMsg = document.getElementById("cb-msg");

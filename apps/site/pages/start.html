@@ -24,6 +24,7 @@
   <main class="auth-form">
     <h2 style="font-weight:300;font-size:30px;letter-spacing:-.015em;margin:0 0 6px">Start your free pilot</h2>
     <p class="muted" style="margin:0 0 8px">Fourteen days, up to 10 products, no card. We set everything up for you.</p>
+    <div id="offer" class="offer-box" hidden role="note"></div>
     <form id="start" class="card" novalidate>
       <label for="brandName">Brand name</label><input id="brandName" name="brandName" required autocomplete="organization">
       <label for="contactName">Your name</label><input id="contactName" name="contactName" required autocomplete="name">
@@ -40,6 +41,7 @@
       <select id="niche" name="niche" required><option value="clothing">Clothing</option><option value="accessories">Accessories</option><option value="home_decor">Home decor</option></select>
       <label for="plan">Plan after the pilot</label>
       <select id="plan" name="plan" required><option value="starter">Starter</option><option value="growth">Growth (adds the size finder)</option></select>
+      <p id="plan-summary" class="small founding-summary" hidden></p>
       <label for="heardFrom">How did you hear about Garrab?</label>
       <select id="heardFrom" name="heardFrom" required>
         <option value="" disabled selected>Choose one</option>

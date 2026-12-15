@@ -23,7 +23,9 @@ import { uploadProduct } from "./portal.js";
 import { adminWrites, messages as supportMessages, threads as supportThreads } from "../lib/support.js";
 import { cycleStartOf } from "../lib/metering.js";
 import { addDays } from "../billing/dates.js";
-import { accountFacts, applyPayment, createInvoice, monthlyPrice, ensurePlanInvoice, openPlanInvoice, payUrl, pdfUrl, reconcileAccount } from "../billing/ledger.js";
+import { accountFacts, applyPayment, createInvoice, ensurePlanInvoice, openPlanInvoice, payUrl, pdfUrl, reconcileAccount } from "../billing/ledger.js";
+import { accountPrice, foundingLine, offerState, paidMonths, setFounding } from "../billing/offer.js";
+import { egp as toPiastres } from "@garrab/shared/plans";
 import { decideClaim } from "../billing/instapay.js";
 import { runJobNow } from "../jobs.js";
 import { googleBalance, setGoogleBalance } from "../lib/googleBalance.js";
@@ -84,7 +86,7 @@ admin.post("/invite", async (c) => {
     const prev = await c.env.DB.prepare("SELECT status FROM notifications WHERE dedupe_key = ?").bind(`welcome:${accountId}`).first<{ status: string }>();
     if (prev?.status === "sent") welcome = "already_sent";
     else {
-      const ok = await sendOnce(c.env, { accountId, template: "welcome", dedupeKey: `welcome:${accountId}`, msg: emails.welcome(body.data.email, acc.name, link) });
+      const ok = await sendOnce(c.env, { accountId, template: "welcome", dedupeKey: `welcome:${accountId}`, msg: emails.welcome(body.data.email, acc.name, link, undefined, await foundingLine(c.env, accountId)) });
       welcome = ok ? "sent_now" : "failed";
     }
   }
@@ -277,8 +279,8 @@ admin.get("/dashboard", async (c) => {
   const [counts, accounts, revenue, cost, alertsOpen, claims, due, crons, globalKill] = await Promise.all([
     env.DB.prepare("SELECT status, COUNT(*) AS n FROM accounts GROUP BY status").all<{ status: string; n: number }>(),
     env.DB.prepare(
-      "SELECT id, name, status, plan_id, target_plan_id, paid_through, cycle_start, manual_hold, monthly_price FROM accounts WHERE status IN ('pilot','active','past_due','suspended') ORDER BY name",
-    ).all<{ id: string; name: string; status: string; plan_id: PlanId; target_plan_id: PlanId | null; paid_through: string | null; cycle_start: string | null; manual_hold: number; monthly_price: number | null }>(),
+      "SELECT id, name, status, plan_id, target_plan_id, paid_through, cycle_start, manual_hold, monthly_price, pricing_lock, founding_lost_at, offer_id, founding_seat_number FROM accounts WHERE status IN ('pilot','active','past_due','suspended') ORDER BY name",
+    ).all<{ id: string; name: string; status: string; plan_id: PlanId; target_plan_id: PlanId | null; paid_through: string | null; cycle_start: string | null; manual_hold: number; monthly_price: number | null; pricing_lock: string | null; founding_lost_at: string | null; offer_id: string | null; founding_seat_number: number | null }>(),
     env.DB.prepare("SELECT account_id, SUM(amount) AS s FROM payments WHERE created_at >= ? GROUP BY account_id").bind(since30).all<{ account_id: string; s: number }>(),
     env.DB.prepare("SELECT account_id, SUM(cost_micro_usd) AS s FROM usage_events WHERE created_at >= ? GROUP BY account_id").bind(since30).all<{ account_id: string; s: number }>(),
     env.DB.prepare("SELECT id, kind, account_id, message, created_at FROM alerts WHERE resolved_at IS NULL ORDER BY created_at DESC LIMIT 30").all(),
@@ -296,7 +298,9 @@ admin.get("/dashboard", async (c) => {
   let mrr = 0;
   for (const a of accounts.results) {
     // MRR is the money brands actually pay each month: their own price (early bird, deals) or the list price.
-    if (a.status === "active" || a.status === "past_due") mrr += monthlyPrice(a, a.plan_id);
+    // Founding brands count at what they pay this month (founding price or the lifetime discount).
+    if ((a.status === "active" || a.status === "past_due") && a.plan_id !== "pilot")
+      mrr += (await accountPrice(c.env, a, a.plan_id, Math.max(1, await paidMonths(c.env, a.id)))).amount;
     const usage = await env.DB.prepare("SELECT used, included, extra FROM cycle_usage WHERE account_id = ? AND cycle_start = ?")
       .bind(a.id, cycleStartOf(a))
       .first<{ used: number; included: number; extra: number }>();
@@ -309,6 +313,7 @@ admin.get("/dashboard", async (c) => {
       plan: a.monthly_price !== null ? `${PLANS[a.plan_id].name} (${(a.monthly_price / 100).toLocaleString("en-US")} EGP/mo)` : PLANS[a.plan_id].name,
       paidThrough: a.paid_through,
       manualHold: a.manual_hold === 1,
+      founding: a.pricing_lock && !a.founding_lost_at ? (a.founding_seat_number ?? 0) : null,
       previews: usage ? `${usage.used} / ${usage.included + usage.extra}` : `0 / ${PLANS[a.plan_id].includedPreviews}`,
       revenue30,
       costUsd30: Math.round(costUsd * 100) / 100,
@@ -1017,4 +1022,63 @@ admin.get("/usage", async (c) => {
     };
   });
   return c.json({ from: p.from, to: p.to, rows });
+});
+
+// ---------------------------------------------------------------- founding offer (offer brief §1)
+
+admin.get("/offers", async (c) => {
+  const o = await offerState(c.env);
+  if (!o) return c.json({ offer: null, brands: [] });
+  const brands = await c.env.DB.prepare(
+    `SELECT id, name, status, plan_id, founding_seat_number, founding_lost_at, created_at, pilot_started_at FROM accounts
+      WHERE offer_id = ? ORDER BY founding_seat_number IS NULL, founding_seat_number, created_at`,
+  )
+    .bind(o.id)
+    .all();
+  const active = (await c.env.DB.prepare("SELECT active FROM offers WHERE id = ?").bind(o.id).first<{ active: number }>())?.active === 1;
+  return c.json({ offer: { ...o, active }, brands: brands.results });
+});
+
+const OfferEdit = z.object({
+  endsAt: z.string().datetime().optional(),
+  seatCap: z.number().int().min(0).max(1000).optional(),
+  active: z.boolean().optional(),
+  introMonths: z.number().int().min(0).max(24).optional(),
+  starterIntroEgp: z.number().int().min(0).max(1_000_000).optional(),
+  growthIntroEgp: z.number().int().min(0).max(1_000_000).optional(),
+  lifetimeDiscountPct: z.number().min(0).max(100).optional(),
+  copy: z.record(z.string().max(60), z.string().max(400)).optional(),
+  reason: Reason,
+});
+
+admin.post("/offers/:code", async (c) => {
+  const body = OfferEdit.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: "invalid", issues: body.error.issues }, 400);
+  const d = body.data;
+  const o = await offerState(c.env, new Date(), c.req.param("code"));
+  if (!o) return c.json({ error: "not_found" }, 404);
+  const terms = {
+    introMonths: d.introMonths ?? o.terms.introMonths,
+    intro: {
+      starter: d.starterIntroEgp !== undefined ? toPiastres(d.starterIntroEgp) : o.terms.intro.starter,
+      growth: d.growthIntroEgp !== undefined ? toPiastres(d.growthIntroEgp) : o.terms.intro.growth,
+    },
+    lifetimeDiscountBp: d.lifetimeDiscountPct !== undefined ? Math.round(d.lifetimeDiscountPct * 100) : o.terms.lifetimeDiscountBp,
+  };
+  await c.env.DB.prepare(
+    "UPDATE offers SET ends_at = ?, seat_cap = ?, active = COALESCE(?, active), terms_json = ?, copy_json = ? WHERE id = ?",
+  )
+    .bind(d.endsAt ?? o.endsAt, d.seatCap ?? o.seatCap, d.active === undefined ? null : d.active ? 1 : 0, JSON.stringify(terms), JSON.stringify({ ...o.copy, ...(d.copy ?? {}) }), o.id)
+    .run();
+  const { reason, ...after } = d;
+  await audit(c.env, null, c.get("admin"), "offer_changed", reason, { offer: o.code, before: { endsAt: o.endsAt, seatCap: o.seatCap, terms: o.terms }, after });
+  return c.json({ ok: true, offer: await offerState(c.env, new Date(), o.code) });
+});
+
+admin.post("/accounts/:id/founding", async (c) => {
+  const body = z.object({ on: z.boolean(), reason: Reason }).safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: "reason_required" }, 400);
+  const r = await setFounding(c.env, c.req.param("id"), body.data.on, body.data.reason, c.get("admin"));
+  if (!r.ok) return c.json({ error: r.error }, 400);
+  return c.json({ ok: true });
 });

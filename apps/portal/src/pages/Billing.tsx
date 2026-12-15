@@ -3,7 +3,8 @@ import { api } from "../api.js";
 
 interface Billing {
   status: string;
-  plan: { name: string; price: number; previews: number };
+  plan: { name: string; price: number; listPrice: number; priceLabel: string | null; previews: number };
+  founding: { seat: number | null; now: number; after: number; list: number; introMonths: number; month: number; changesOn: string | null; pct: number; note: string } | null;
   paidThrough: string | null;
   pilotEndsAt: string | null;
   cancelAtPeriodEnd: boolean;
@@ -53,9 +54,22 @@ export function Billing() {
         <p className="small" style={{ opacity: 0.8 }}>
           {STATUS_TEXT[b.status] ?? b.status}
         </p>
+        {b.founding && (
+          <p className="badge founding">{b.founding.seat ? `Founding brand #${b.founding.seat}` : "Founding brand"}</p>
+        )}
         <h2>
-          {b.plan.name}: {egp(b.plan.price)} a month, {b.plan.previews} previews
+          {b.plan.name}: {b.plan.price < b.plan.listPrice && <s className="soft">{egp(b.plan.listPrice)}</s>} {egp(b.plan.price)} a month,{" "}
+          {b.plan.previews} previews
         </h2>
+        {b.founding && (
+          <p>
+            {b.founding.month <= b.founding.introMonths
+              ? `Founding price for your first ${b.founding.introMonths} paid months, then ${egp(b.founding.after)} a month${
+                  b.founding.changesOn ? ` from ${b.founding.changesOn}` : ""
+                }: ${b.founding.pct}% off for as long as you stay.`
+              : `Your founding discount: ${b.founding.pct}% off the list price for as long as you stay.`}
+          </p>
+        )}
         <p>
           {b.paidThrough
             ? b.cancelAtPeriodEnd

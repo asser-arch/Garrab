@@ -4,6 +4,7 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { BillByHand, OwnPrice } from "./BillByHand.js";
 import { InstallGuide } from "./InstallGuide.js";
 import { Outreach } from "./Outreach.js";
+import { Offers } from "./Offers.js";
 import { Support, useSupportWaiting } from "./Support.js";
 import { Usage } from "./Usage.js";
 import { BulkAdd } from "@garrab/ui/BulkAdd";
@@ -265,6 +266,29 @@ function Detail({ id, onClose, onChange }: { id: string; onClose: () => void; on
             <StatusChip status={String(d.account.status)} /> <span className="chip">{nice(STEP_NAME, String(d.account.onboarding_step))}</span>{" "}
             <span className="chip lavender">{String(d.account.category) === "home" ? "Home décor · room preview" : "Fashion · try-on"}</span>{" "}
             {d.account.referred_by ? <span className="chip peach">Referred by {String(d.account.referred_by)}</span> : null}{" "}
+            {d.account.pricing_lock && !d.account.founding_lost_at ? (
+              <span className="chip peach">{d.account.founding_seat_number ? `Founding brand #${String(d.account.founding_seat_number)}` : "Founding (reserved)"}</span>
+            ) : d.account.founding_lost_at ? (
+              <span className="chip">Founding lost {String(d.account.founding_lost_at).slice(0, 10)}</span>
+            ) : null}{" "}
+            <button
+              type="button"
+              className="linkish small"
+              onClick={async () => {
+                const on = !(d.account.pricing_lock && !d.account.founding_lost_at);
+                const reason = prompt(on ? "Give this brand the founding offer. Reason (required):" : "Remove the founding offer from this brand. Reason (required):");
+                if (!reason || reason.trim().length < 3) return;
+                try {
+                  await api(`/accounts/${id}/founding`, { on, reason: reason.trim() });
+                  await load();
+                  onChange();
+                } catch (e) {
+                  alert(e instanceof Error ? e.message : "Couldn't save.");
+                }
+              }}
+            >
+              {d.account.pricing_lock && !d.account.founding_lost_at ? "Remove founding" : "Give founding"}
+            </button>{" "}
             {String(d.account.email ?? "")}
             {site && (
               <>
@@ -1015,7 +1039,7 @@ interface Dash {
   googleBalance: { setUsd: number; at: string; spentUsd: number; leftUsd: number; perDayUsd: number; daysLeft: number | null } | null;
   globalKill: boolean;
   privacyClaim: boolean;
-  clients: { id: string; name: string; status: string; plan: string; paidThrough: string | null; previews: string; revenue30: number; costUsd30: number; margin30: number | null; manualHold: boolean }[];
+  clients: { id: string; name: string; status: string; plan: string; paidThrough: string | null; previews: string; revenue30: number; costUsd30: number; margin30: number | null; manualHold: boolean; founding: number | null }[];
   alerts: { id: string; kind: string; message: string; created_at: string }[];
   pendingClaims: { id: string; name: string; number: string; total: number; reference: string }[];
   dueSoon: number;
@@ -1024,6 +1048,7 @@ interface Dash {
 
 function Dashboard({ open }: { open: (id: string) => void }) {
   const [d, setD] = useState<Dash | null>(null);
+  const [foundingOnly, setFoundingOnly] = useState(false);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<{ id: string; name: string; status: string }[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -1235,6 +1260,9 @@ function Dashboard({ open }: { open: (id: string) => void }) {
           </div>
         ) : (
         <div className="table-wrap">
+        <label className="small" style={{ display: "inline-flex", gap: 6, alignItems: "center", margin: "0 0 8px" }}>
+          <input type="checkbox" checked={foundingOnly} onChange={(e) => setFoundingOnly(e.target.checked)} /> Founding brands only
+        </label>
         <table>
           <thead>
             <tr>
@@ -1249,7 +1277,7 @@ function Dashboard({ open }: { open: (id: string) => void }) {
             </tr>
           </thead>
           <tbody>
-            {d.clients.map((c) => (
+            {d.clients.filter((c) => !foundingOnly || c.founding !== null).map((c) => (
               <tr key={c.id}>
                 <td>
                   <a href="#" onClick={(e) => (e.preventDefault(), open(c.id))}>{c.name}</a>
@@ -1258,7 +1286,10 @@ function Dashboard({ open }: { open: (id: string) => void }) {
                   <StatusChip status={c.status} />
                   {c.manualHold ? <span title="Held by you"> ⛔</span> : ""}
                 </td>
-                <td>{nice(PLAN_NAME, c.plan)}</td>
+                <td>
+                  {nice(PLAN_NAME, c.plan)}
+                  {c.founding !== null && <span className="chip peach" style={{ marginInlineStart: 6 }}>{c.founding ? `Founding #${c.founding}` : "Founding"}</span>}
+                </td>
                 <td>{c.paidThrough ?? "–"}</td>
                 <td>{c.previews}</td>
                 <td>{egp(c.revenue30)}</td>
@@ -1361,7 +1392,7 @@ function App() {
   const [open, setOpen] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const supportFor = /support=([A-Z0-9]+)/.exec(location.hash)?.[1] ?? null;
-  const [tab, setTab] = useState<"dashboard" | "usage" | "onboarding" | "support" | "install" | "outreach">(supportFor ? "support" : "dashboard");
+  const [tab, setTab] = useState<"dashboard" | "usage" | "onboarding" | "support" | "install" | "outreach" | "offers">(supportFor ? "support" : "dashboard");
   const waiting = useSupportWaiting();
   // The brand card's "How to install" link opens the guide.
   useEffect(() => {
@@ -1397,6 +1428,7 @@ function App() {
             Support{waiting > 0 && <span className="nav-badge" aria-label={`${waiting} waiting`}>{waiting}</span>}
           </a>
           <a href="#" aria-current={tab === "outreach" ? "page" : undefined} onClick={(e) => (e.preventDefault(), setTab("outreach"), setOpen(null))}>Outreach</a>
+          <a href="#" aria-current={tab === "offers" ? "page" : undefined} onClick={(e) => (e.preventDefault(), setTab("offers"), setOpen(null))}>Offers</a>
           <a href="#" aria-current={tab === "install" ? "page" : undefined} onClick={(e) => (e.preventDefault(), setTab("install"), setOpen(null))}>Install guide</a>
         </nav>
       </div>
@@ -1408,6 +1440,7 @@ function App() {
       {tab === "support" && <Support initial={supportFor} openBrand={(id) => (setOpen(id), scrollTo(0, 0))} />}
       {tab === "install" && <InstallGuide onBrands={() => setTab("dashboard")} />}
       {tab === "outreach" && <Outreach />}
+      {tab === "offers" && <Offers openBrand={(id) => (setOpen(id), scrollTo(0, 0))} />}
       {tab === "onboarding" && (
       <>
       <div className="page-head">

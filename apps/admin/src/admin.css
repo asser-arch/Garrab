@@ -167,3 +167,7 @@ button.preview.zoom:focus-visible { outline: 3px solid var(--teal); outline-offs
 .zoom-head p { margin: 0; flex: 1; min-width: 200px; }
 .models-row { align-items: center; margin: 8px 0 12px; }
 .models-row select { width: auto; max-width: 100%; }
+/* Offers page */
+.form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 16px; margin-bottom: 8px; }
+.form-grid label, .card > label { display: block; font-size: 14px; }
+.card > label textarea { width: 100%; }

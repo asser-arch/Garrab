@@ -176,3 +176,12 @@ details p { margin: 0 0 20px; color: var(--muted); }
   .section { padding: 56px 0; }
 }
 @media (min-width: 901px) and (max-width: 1100px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+
+/* Founding offer (filled in by the site worker while the offer is open; gone when it closes) */
+.offer-banner { background: var(--peach); color: var(--forest); font-size: 15px; line-height: 1.5; }
+.offer-banner .wrap { padding-top: 10px; padding-bottom: 10px; display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; justify-content: center; text-align: center; }
+.offer-banner a { font-weight: 700; color: var(--forest); }
+.offer-banner .seats { font-weight: 700; }
+.price s { color: var(--muted, #6b6f68); font-weight: 400; font-size: .55em; margin-inline-end: 6px; }
+.founding-line { margin: -4px 0 12px; color: var(--forest); }
+.offer-note { background: var(--peach); color: var(--forest); border-radius: 16px; padding: 12px 16px; margin: 18px auto 8px; max-width: 760px; text-align: center; }

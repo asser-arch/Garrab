@@ -16,6 +16,8 @@ import { cairoDay } from "../lib/time.js";
 import { cycleStartOf } from "../lib/metering.js";
 import { addDays, addMonths, daysBetween, periodFrom } from "./dates.js";
 import { canTransition, naturalStatus } from "./status.js";
+import { paidMonths, termsFor } from "./offer.js";
+import { priceFor } from "@garrab/shared/pricing";
 
 export const payUrl = (env: Env, token: string): string => `${env.APP_ORIGIN}/pay/${token}`;
 export const pdfUrl = (env: Env, token: string): string => `${env.APP_ORIGIN}/pay/${token}/invoice.pdf`;
@@ -61,12 +63,18 @@ interface AccFacts {
   cycle_start: string | null;
   /** The brand's own monthly price (piastres), e.g. early bird; null = list price. */
   monthly_price: number | null;
+  /** Founding offer (see billing/offer.ts). */
+  pricing_lock: string | null;
+  founding_lost_at: string | null;
+  offer_id: string | null;
+  founding_seat_number: number | null;
 }
 
 export async function accountFacts(env: Env, id: string): Promise<AccFacts | null> {
   return env.DB.prepare(
     `SELECT id, name, status, plan_id, target_plan_id, paid_through, pilot_started_at, pilot_ends_at, cancel_at_period_end,
-            manual_hold, setup_fee_due, onboarding_step, cycle_start, monthly_price FROM accounts WHERE id = ?`,
+            manual_hold, setup_fee_due, onboarding_step, cycle_start, monthly_price,
+            pricing_lock, founding_lost_at, offer_id, founding_seat_number FROM accounts WHERE id = ?`,
   )
     .bind(id)
     .first<AccFacts>();
@@ -74,11 +82,6 @@ export async function accountFacts(env: Env, id: string): Promise<AccFacts | nul
 
 async function ownerEmail(env: Env, accountId: string): Promise<string | null> {
   return (await env.DB.prepare("SELECT email FROM users WHERE account_id = ? ORDER BY created_at LIMIT 1").bind(accountId).first<{ email: string }>())?.email ?? null;
-}
-
-/** What the brand pays a month: its own price if Garrab set one (early bird, a deal), else the plan's list price. */
-export function monthlyPrice(a: { monthly_price?: number | null }, plan: PlanId): number {
-  return a.monthly_price ?? PLANS[plan].monthlyPrice;
 }
 
 /** The plan a renewal is billed at: the target plan for pilots, otherwise the current paid plan. */
@@ -112,8 +115,16 @@ export async function createInvoice(
   if (opts.lines) {
     lines.push(...opts.lines);
   } else if (opts.kind === "plan") {
-    const period = opts.periodStart ? periodFrom(opts.periodStart) : null;
-    lines.push({ label: `${PLANS[plan].name} plan, one month${period ? ` (${period.start} to ${period.end})` : ""}`, amount: monthlyPrice(a, plan) });
+    // One line per month at the list price, then the founding discount for that month on its own line, so the
+    // brand always sees what it saves and when that ends (offer brief §1.2). Prices only from priceFor.
+    const first = (await paidMonths(env, a.id)) + 1;
+    const terms = await termsFor(env, a.offer_id);
+    for (let m = 0; m < months; m++) {
+      const period = opts.periodStart ? periodFrom(addMonths(opts.periodStart, m)) : null;
+      const price = priceFor(a, plan, first + m, terms);
+      lines.push({ label: `${PLANS[plan].name} plan, one month${period ? ` (${period.start} to ${period.end})` : ""}`, amount: price.list });
+      if (price.discount > 0 && price.label) lines.push({ label: price.label, amount: -price.discount });
+    }
     // One-off setup fee on the first paid invoice of a non-founding brand (founding pilots pay none).
     if (a.setup_fee_due && !a.paid_through) lines.push({ label: "One-off setup", amount: SETUP_FEE });
   } else {
