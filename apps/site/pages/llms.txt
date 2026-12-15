@@ -35,6 +35,7 @@ Company: Garrab is powered by Infinisync by Arotech (https://www.theinfinisync.c
 - Growth: 8,500 EGP per month, 600 previews and the size finder.
 - Extra previews: 800 EGP per 100.
 - One-off setup fee of 1,500 EGP only when continuing on a paid plan (waived for founding brands).
+{{OFFER_LLMS}}
 - Payment by InstaPay or bank transfer.
 
 ## Common questions

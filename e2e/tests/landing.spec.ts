@@ -35,4 +35,15 @@ test("landing page: content, structured data and languages", async ({ page }) =>
   const r = await page.request.get(`${APP}/`);
   expect(r.headers()["x-robots-tag"]).toBe("noindex");
   for (const f of ["/llms.txt", "/sitemap.xml", "/landing.css", "/og-en.png", "/pixel.js"]) expect((await page.request.get(`${APP}${f}`)).status(), f).toBe(200);
+
+  // The founding offer (open in a fresh database) is in the FAQ, its search data and llms.txt; no placeholder leaks.
+  const html = await r.text();
+  expect(html).not.toContain("{{OFFER");
+  expect(html.match(/Founding offer until/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+  const llms = await (await page.request.get(`${APP}/llms.txt`)).text();
+  expect(llms).toContain("Founding offer until");
+  expect(llms).not.toContain("{{OFFER");
+  const ar = await (await page.request.get(`${APP}/ar`)).text();
+  expect(ar).toContain("عرض المؤسسين لحد");
+  expect(ar).not.toContain("{{OFFER");
 });

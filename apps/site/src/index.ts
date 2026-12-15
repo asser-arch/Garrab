@@ -122,7 +122,18 @@ async function publicOffer(req: Request, env: Env): Promise<PublicOffer | null> 
 const escHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 /** Banner, crossed-out prices, founding prices and the deadline, in the page's language. */
+/** One plain sentence about the open offer (no HTML or quotes: also used inside the FAQ data for search engines). */
+function offerSentence(o: PublicOffer, ar: boolean): string {
+  const n = (piastres: number): string => (piastres / 100).toLocaleString(ar ? "ar-EG" : "en-US");
+  const num = (x: number): string => x.toLocaleString(ar ? "ar-EG" : "en-US");
+  const deadline = new Intl.DateTimeFormat(ar ? "ar-EG" : "en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Cairo" }).format(new Date(o.endsAt));
+  return ar
+    ? ` عرض المؤسسين لحد ${deadline} لأول ${num(o.seatCap)} براند: Starter بـ${n(o.starter.intro)} وGrowth بـ${n(o.growth.intro)} جنيه في الشهر أول ${num(o.introMonths)} شهور، وبعدها خصم ${num(o.pct)}٪ على طول، والتركيب ببلاش.`
+    : ` Founding offer until ${deadline}, for the first ${o.seatCap} brands: Starter ${n(o.starter.intro)} EGP and Growth ${n(o.growth.intro)} EGP a month for the first ${o.introMonths} months, then ${o.pct}% off for as long as you stay, and no setup fee.`;
+}
+
 function applyOffer(html: string, o: PublicOffer | null, ar: boolean, startUrl: string): string {
+  html = html.split("{{OFFER_FAQ}}").join(o ? offerSentence(o, ar) : "");
   if (!o) return html.replace("<!--OFFER_BANNER-->", "").replace("<!--OFFER_NOTE-->", "");
   const n = (piastres: number): string => (piastres / 100).toLocaleString(ar ? "ar-EG" : "en-US");
   const num = (x: number): string => x.toLocaleString(ar ? "ar-EG" : "en-US");
@@ -164,11 +175,20 @@ async function landingPage(req: Request, env: Env, file: string, indexable: bool
   return new Response(html, { headers });
 }
 
+const path0 = (req: Request): string => new URL(req.url).pathname;
+
 async function landingFile(req: Request, env: Env): Promise<Response> {
   const res = await env.ASSETS.fetch(req);
-  const out = new Response(res.body, res);
+  let out = new Response(res.body, res);
+  if (new URL(req.url).pathname === "/llms.txt" && res.ok) {
+    // AI assistants read this: state the founding offer while it's open, nothing once it closes.
+    const o = await publicOffer(req, env);
+    const text = (await res.text()).replace("{{OFFER_LLMS}}", o ? `-${offerSentence(o, false)}` : "").replace(/\n{3,}/g, "\n\n");
+    out = new Response(text, res);
+    out.headers.set("cache-control", "public, max-age=60");
+  }
   for (const [k, v] of Object.entries(BASE_HEADERS)) out.headers.set(k, v);
-  out.headers.set("cache-control", "public, max-age=3600");
+  if (path0(req) !== "/llms.txt") out.headers.set("cache-control", "public, max-age=3600");
   const path = new URL(req.url).pathname;
   if (path.endsWith(".txt")) out.headers.set("content-type", "text/plain; charset=utf-8");
   if (path.endsWith(".js") || path.endsWith(".css")) out.headers.set("cache-control", "public, max-age=300"); // design changes reach visitors within minutes
@@ -232,6 +252,7 @@ export default {
       return landingPage(req, env, LANDING_PAGES[p], false);
     }
     if (p === "/robots.txt") return appRobots(env);
+    if (p === "/llms.txt") return landingFile(req, env); // carries the live offer text
 
     if (p.startsWith("/portal-api/")) return forward(req, env, p);
     const productImage = /^\/pi\/([A-Z0-9]{26})\/([a-z0-9]{26}\.(?:jpg|png|webp))$/.exec(p);
