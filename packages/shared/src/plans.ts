@@ -215,3 +215,20 @@ export const SUPPORT = {
   replyEmailEveryMinutes: 30,
   handoff: { en: "Someone from Garrab's support team will be here shortly.", ar: "سيكون أحد أفراد فريق دعم جرّاب معك قريبًا." },
 } as const;
+
+/**
+ * Garrab Partners (offer brief §2). Commission on what referred brands actually pay (subscription and extra
+ * previews, never the setup fee), for 12 months from their first paid invoice. Defaults; Garrab can change the
+ * rates in the admin (audit-logged), and a change applies to new invoices only.
+ */
+export const PARTNERS_DEFAULT = {
+  rateBp: 2000, // 20%
+  boostedRateBp: 2500, // 25% once a partner has this many referred brands paying
+  boostAtPaying: 5,
+  windowMonths: 12,
+  holdDays: 7,
+  payoutMin: egp(500),
+  payoutDay: 5, // monthly, by hand (InstaPay or Vodafone Cash)
+  cookieDays: 60,
+} as const;
+export type PartnerTerms = { -readonly [K in keyof typeof PARTNERS_DEFAULT]: number };

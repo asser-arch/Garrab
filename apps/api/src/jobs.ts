@@ -6,6 +6,7 @@
 import { PILOT, PLANS, TIMINGS } from "@garrab/shared/plans";
 import { accountFacts, billingPlan, billingRun, ensurePlanInvoice, payUrl, prepaidInvoice, reconcileAccount } from "./billing/ledger.js";
 import { accountPrice, foundingSummary, foundingSweep, paidMonths, termsFor } from "./billing/offer.js";
+import { partnerSweep } from "./billing/partners.js";
 import { pingPendingClaims } from "./billing/instapay.js";
 import { emails } from "./emails.js";
 import type { Env } from "./env.js";
@@ -196,6 +197,7 @@ export const restoreCapPaused: JobFn = async (env) => {
  */
 const foundingDaily: JobFn = async (env, now) => {
   await foundingSweep(env, now);
+  await partnerSweep(env, now); // Garrab Partners: 7-day holds end, credits of brands that left are lost
   const today = cairoDay(now);
   const rows = await env.DB.prepare(
     "SELECT id FROM accounts WHERE pricing_lock IS NOT NULL AND founding_lost_at IS NULL AND paid_through IS NOT NULL AND status IN ('active','past_due') LIMIT 500",

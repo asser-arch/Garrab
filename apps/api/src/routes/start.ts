@@ -42,6 +42,7 @@ start.post("/start", async (c) => {
     instagram: f.instagram,
     platform: f.platform,
     niche: f.niche,
+    referral: { typed: f.partnerCode || undefined, link: f.linkCode },
   });
   const referrer = await referringBrand(c.env, f.ref);
   const foundVia = describeSource(f, referrer?.name ?? null);

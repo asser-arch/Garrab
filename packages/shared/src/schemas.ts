@@ -91,6 +91,15 @@ export const LeadForm = z
     turnstileToken: z.string().min(1),
     /** The brand whose try-on page sent this lead (its slug), from /start?ref=… */
     ref: z.string().trim().regex(/^[a-z0-9-]{1,60}$/).optional(),
+    /** Garrab Partners: a referral code the brand typed in (wins over the link cookie). */
+    partnerCode: z
+      .string()
+      .trim()
+      .max(20)
+      .regex(/^[A-Za-z0-9-]*$/, "Use letters and numbers only")
+      .optional(),
+    /** Garrab Partners: the code from a partner link (garrabb.com/start?ref=CODE, kept 60 days in a cookie). */
+    linkCode: z.string().trim().regex(/^[A-Za-z0-9-]{4,16}$/).optional(),
     /** "How did you hear about Garrab?" (self-reported). */
     heardFrom: HeardFrom.optional(),
     /** What the browser saw: campaign tags and the site that sent them (no personal data). */

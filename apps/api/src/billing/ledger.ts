@@ -17,6 +17,7 @@ import { cycleStartOf } from "../lib/metering.js";
 import { addDays, addMonths, daysBetween, periodFrom } from "./dates.js";
 import { canTransition, naturalStatus } from "./status.js";
 import { paidMonths, termsFor } from "./offer.js";
+import { onPaymentApplied, takeCredits } from "./partners.js";
 import { priceFor } from "@garrab/shared/pricing";
 
 export const payUrl = (env: Env, token: string): string => `${env.APP_ORIGIN}/pay/${token}`;
@@ -127,6 +128,8 @@ export async function createInvoice(
     }
     // One-off setup fee on the first paid invoice of a non-founding brand (founding pilots pay none).
     if (a.setup_fee_due && !a.paid_through) lines.push({ label: "One-off setup", amount: SETUP_FEE });
+    // Referral credits (a free month per brand it referred) come off renewals, never as cash.
+    if (a.paid_through) lines.push(...(await takeCredits(env, a.id, id, lines.reduce((s, l) => s + l.amount, 0))));
   } else {
     lines.push({ label: `Extra previews (${EXTRA_PACK.previews})`, amount: EXTRA_PACK.price });
   }
@@ -209,7 +212,13 @@ export async function ensurePlanInvoice(env: Env, a: AccFacts, now: Date): Promi
   const today = cairoDay(now);
   const renewal = a.paid_through && !["expired", "archived"].includes(a.status);
   const due = renewal ? a.paid_through! : a.pilot_ends_at && a.status === "pilot" ? cairoDay(new Date(a.pilot_ends_at)) : today;
-  return createInvoice(env, a, { kind: "plan", periodStart: renewal ? addDays(a.paid_through!, 1) : null, dueDate: due });
+  const inv = await createInvoice(env, a, { kind: "plan", periodStart: renewal ? addDays(a.paid_through!, 1) : null, dueDate: due });
+  // Fully covered by referral credits: settle it at once (nothing for the brand to pay).
+  if (inv.total <= 0) {
+    await applyPayment(env, { invoiceId: inv.id, provider: "manual", txnId: `credit:${inv.id}`, amount: 0, method: "referral_credit", actor: "system", note: "Covered by referral credit" }, now);
+    return (await env.DB.prepare("SELECT * FROM invoices WHERE id = ?").bind(inv.id).first<InvoiceRow>())!;
+  }
+  return inv;
 }
 
 // ---------------------------------------------------------------------------- status
@@ -313,9 +322,9 @@ export async function applyPayment(env: Env, p: PaymentInput, now = new Date()):
   const inv = await env.DB.prepare("SELECT * FROM invoices WHERE id = ?").bind(p.invoiceId).first<InvoiceRow>();
   if (!inv) return { applied: false, reason: "no_invoice" };
   const ins = await env.DB.prepare(
-    "INSERT OR IGNORE INTO payments (id, invoice_id, account_id, provider, provider_txn_id, amount, method, reference, note, actor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT OR IGNORE INTO payments (id, invoice_id, account_id, provider, provider_txn_id, amount, method, reference, note, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   )
-    .bind(ulid(), inv.id, inv.account_id, p.provider, p.txnId, p.amount, p.method, p.reference ?? null, p.note ?? null, p.actor)
+    .bind(ulid(), inv.id, inv.account_id, p.provider, p.txnId, p.amount, p.method, p.reference ?? null, p.note ?? null, p.actor, now.toISOString())
     .run();
   if (ins.meta.changes !== 1) return { applied: false, reason: "duplicate" };
 
@@ -376,6 +385,9 @@ export async function applyPayment(env: Env, p: PaymentInput, now = new Date()):
   ]);
   invalidateStatus(a.id);
   await reconcileAccount(env, a.id, now, p.actor);
+  // Garrab Partners: commission (partner) or free-month credit (referring brand). Idempotent per payment.
+  const payRow = await env.DB.prepare("SELECT id FROM payments WHERE provider = ? AND provider_txn_id = ?").bind(p.provider, p.txnId).first<{ id: string }>();
+  if (payRow) await onPaymentApplied(env, payRow.id, now);
 
   const to = await ownerEmail(env, a.id);
   if (to) await sendOnce(env, { accountId: a.id, template: "payment_received", dedupeKey: `paid:${inv.id}`, msg: emails.paymentReceived(to, inv, paidThrough, pdfUrl(env, inv.pay_token)) });
@@ -398,7 +410,7 @@ export async function billingRun(env: Env, now: Date): Promise<void> {
     // New invoice 7 days before the due date (renewals), or 2 days before the pilot ends.
     if ((a.status === "active" || a.status === "past_due") && a.paid_through && !a.cancel_at_period_end && today >= addDays(a.paid_through, -BILLING.invoiceLeadDays)) {
       const inv = await ensurePlanInvoice(env, a, now);
-      if (to) await sendOnce(env, { accountId: id, template: "invoice", dedupeKey: `invoice:${inv.id}`, msg: emails.invoice(to, { ...inv, due: inv.due_date, label: (JSON.parse(inv.lines_json) as { label: string }[])[0]!.label }, payUrl(env, inv.pay_token)) });
+      if (to && inv.status === "open") await sendOnce(env, { accountId: id, template: "invoice", dedupeKey: `invoice:${inv.id}`, msg: emails.invoice(to, { ...inv, due: inv.due_date, label: (JSON.parse(inv.lines_json) as { label: string }[])[0]!.label }, payUrl(env, inv.pay_token)) });
     }
     if (a.status === "pilot" && !a.cancel_at_period_end && a.pilot_ends_at && now.getTime() >= Date.parse(a.pilot_ends_at) - 2 * 86_400_000) {
       await ensurePlanInvoice(env, a, now); // its link goes out in the day-12 and day-14 pilot emails

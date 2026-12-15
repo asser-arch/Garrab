@@ -1,5 +1,6 @@
 import type { Env } from "../env.js";
 import { reserveFounding } from "../billing/offer.js";
+import { attachReferral } from "../billing/partners.js";
 import { randomToken, sha256Hex, ulid } from "./crypto.js";
 import { getSetting, originHost } from "./db.js";
 
@@ -17,6 +18,8 @@ export interface NewAccount {
   category?: "fashion" | "home" | undefined;
   /** Charge the one-off setup fee. Defaults to the `founding_pilots_open` setting (open → no fee). */
   setupFee?: boolean | undefined;
+  /** Garrab Partners: a code the brand typed, the partner link's code (cookie), or one Garrab set when inviting. */
+  referral?: { typed?: string | undefined; link?: string | undefined; admin?: string | undefined } | undefined;
 }
 
 export function slugify(name: string): string {
@@ -97,6 +100,8 @@ export async function createAccount(env: Env, a: NewAccount): Promise<{ accountI
   await env.DB.batch(stmts);
   // Founding offer: reserve it while the offer is open (the seat itself is given at "pilot live").
   await reserveFounding(env, accountId);
+  // Garrab Partners: lock the partner now (a typed code wins over the link).
+  if (a.referral) await attachReferral(env, accountId, a.referral);
   return { accountId, userId, created: true };
 }
 
