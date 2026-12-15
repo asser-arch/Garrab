@@ -8,6 +8,16 @@
   var ref = (new URLSearchParams(location.search).get("ref") || "").toLowerCase();
   if (!/^[a-z0-9-]{1,60}$/.test(ref)) ref = "";
   if (ref) document.getElementById("ref").value = ref;
+  // Garrab Partners: a partner link (?ref=CODE) is remembered for 60 days in this browser; a typed code wins.
+  var linkCode = "";
+  var rawRef = new URLSearchParams(location.search).get("ref") || "";
+  if (/^[A-Za-z0-9-]{4,16}$/.test(rawRef) && /\d/.test(rawRef)) {
+    linkCode = rawRef.toUpperCase();
+    document.cookie = "garrab_ref=" + linkCode + "; Path=/; Max-Age=" + 60 * 86400 + "; SameSite=Lax; Secure";
+    try { fetch("/api/partners/click", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: linkCode }) }); } catch (x) { /* counting never blocks */ }
+  } else {
+    document.cookie.split("; ").forEach(function (c) { var kv = c.split("="); if (kv[0] === "garrab_ref" && /^[A-Z0-9-]{4,16}$/.test(kv[1] || "")) linkCode = kv[1]; });
+  }
   function renderTs() {
     if (cfg.turnstileSiteKey === "mock" || !window.turnstile) return;
     window.turnstile.render("#ts", { sitekey: cfg.turnstileSiteKey, callback: function (t) { tsToken = t; } });
@@ -71,6 +81,8 @@
     if (!tsToken) { msg.textContent = "Please complete the check above."; return; }
     data.turnstileToken = tsToken;
     if (!data.heardFrom) { msg.textContent = "Please tell us how you heard about Garrab."; return; }
+    if (data.partnerCode) data.partnerCode = data.partnerCode.trim().toUpperCase();
+    if (linkCode) data.linkCode = linkCode;
     // Where they came from (no personal data): campaign tags, the site that sent them, a Meta ad click.
     // garrabb.com passes its own visitor's source along in the link (see pixel.js).
     var q = new URLSearchParams(location.search);
@@ -94,7 +106,7 @@
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
       .then(function (res) {
         if (res.ok) { form.hidden = true; var d = document.getElementById("done"); d.hidden = false; d.focus(); try { window.garrabLead(eventId); } catch (x) { /* tracking never breaks sign-up */ } return; }
-        var names = { heardFrom: "how you heard about us", brandName: "brand name", contactName: "your name", email: "email", whatsapp: "WhatsApp number", website: "website", instagram: "Instagram handle" };
+        var names = { heardFrom: "how you heard about us", brandName: "brand name", contactName: "your name", email: "email", whatsapp: "WhatsApp number", website: "website", instagram: "Instagram handle", partnerCode: "partner code" };
         msg.textContent = res.j.fields ? "Please check: " + res.j.fields.map(function (f) { return names[f.path] || f.path; }).join(", ") + "." : "Something went wrong. Please try again.";
       })
       .catch(function () { msg.textContent = "Something went wrong. Please try again."; });

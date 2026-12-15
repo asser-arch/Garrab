@@ -102,6 +102,10 @@ export const COMPANY = {
   emailLogoDark: "https://app.garrabb.com/email-logo-dark.png",
   /** WhatsApp for "Talk to us" (international format, digits only). */
   whatsapp: "201009110001",
+  /** Garrab Partners: replies to partner emails go here (the address on the partner one-pager). */
+  partnerEmail: "asser@theinfinisync.com",
+  /** The partner area on the landing page (one link for everything: apply, sign in, dashboard). */
+  partnersUrl: "https://garrabb.com/#partners",
 } as const;
 
 /**

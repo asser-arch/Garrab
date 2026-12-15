@@ -112,6 +112,7 @@
       <a href="#how">How it works</a>
       <a href="#pricing">Pricing</a>
       <a href="#faq">FAQ</a>
+      <a href="#partners">Partners</a>
       <a href="/ar" hreflang="ar" lang="ar">العربية</a>
     </nav>
     <a class="btn small" href="https://app.garrabb.com/start">Start free pilot</a>
@@ -247,6 +248,59 @@
     </div>
   </section>
 
+  <section id="partners" class="section alt partners">
+    <div class="wrap">
+      <h2>Garrab Partners</h2>
+      <p class="lede">Agencies, photographers, content creators and consultants: bring brands to Garrab and earn 20% of what they pay us for 12 months.</p>
+      <div class="p-points">
+        <div><h3>20%, then 25%</h3><p>20% of every payment a brand you bring makes, for 12 months from its first payment. 25% on new invoices once 5 of your brands are paying. Never on the setup fee.</p></div>
+        <div><h3>Paid every month</h3><p>By InstaPay or Vodafone Cash on the 5th, once you have 500 EGP or more ready. Each commission is ready 7 days after the brand pays.</p></div>
+        <div><h3>One code, one link</h3><p>A brand that signs up with your link, or types your code, is yours. Follow your brands, earnings and payouts right here.</p></div>
+      </div>
+      <p class="small muted center">Already a Garrab brand? Get a free month for every brand you refer, from your portal's Billing page.</p>
+      <div id="partner-area" class="p-area" data-lang="en">
+        <div class="p-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected="true" data-tab="apply">Apply to be a partner</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="signin">Partner sign in</button>
+        </div>
+        <form class="p-form" data-pane="apply" novalidate>
+          <div class="p-grid">
+            <label>Your name<input name="name" required autocomplete="name"></label>
+            <label>Email<input name="email" type="email" required autocomplete="email"></label>
+            <label>WhatsApp<input name="phone" type="tel" required autocomplete="tel" placeholder="0100 123 4567"></label>
+            <label>Instagram (optional)<input name="instagram" placeholder="@yourname"></label>
+            <label>Website (optional)<input name="website" type="url" placeholder="https://"></label>
+            <label>What do you do?<select name="whatYouDo" required><option value="agency">Marketing or e-commerce agency</option><option value="creator">Photographer or content creator</option><option value="influencer">Influencer</option><option value="consultant">Consultant</option><option value="other">Something else</option></select></label>
+            <label class="wide">Brands you've worked with (optional)<textarea name="brandsWorkedWith" rows="2"></textarea></label>
+            <label>Get paid by<select name="payoutMethod" required><option value="instapay">InstaPay</option><option value="vodafone_cash">Vodafone Cash</option></select></label>
+            <label>InstaPay address or Vodafone Cash number<input name="payoutHandle" required></label>
+            <label class="hp" aria-hidden="true">Company<input name="company" tabindex="-1" autocomplete="off"></label>
+          </div>
+          <details class="p-terms"><summary>Partner terms (draft)</summary>
+            <ul>
+              <li>You earn 20% of what a brand you referred actually pays Garrab (subscription and extra previews, never the setup fee) for 12 months from its first payment; 25% on invoices made once 5 or more of your brands are paying.</li>
+              <li>A brand is yours if it signs up with your link within 60 days of opening it, or types your code. A typed code wins. Garrab decides in a dispute.</li>
+              <li>Each commission is ready 7 days after the payment. A refund cancels it, or comes off your next payout if it was already paid.</li>
+              <li>Payouts on the 5th of each month by InstaPay or Vodafone Cash, from 500 EGP; smaller amounts roll over.</li>
+              <li>Be honest: no spam, no fake accounts, no paid ads on the Garrab name, and never promise a brand more sales or a perfect fit. Previews are a close guide, not a promise.</li>
+              <li>Referring yourself or your own brand doesn't count. Garrab can end the partnership if these terms are broken. These terms are a draft and may change; we'll tell you first.</li>
+            </ul>
+          </details>
+          <label class="p-check"><input type="checkbox" name="agree" required> I agree to the partner terms.</label>
+          <button class="btn" type="submit">Send my application</button>
+          <p class="p-msg" role="status" aria-live="polite"></p>
+        </form>
+        <form class="p-form" data-pane="signin" hidden novalidate>
+          <p class="small muted">We'll email you a 6-digit code.</p>
+          <div class="p-row"><label>Email<input name="email" type="email" required autocomplete="email"></label><button class="btn" type="submit">Email me a code</button></div>
+          <div class="p-row" data-step="code" hidden><label>Code<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"></label><button class="btn" type="button" data-act="verify">Sign in</button></div>
+          <p class="p-msg" role="status" aria-live="polite"></p>
+        </form>
+        <div class="p-dash" data-pane="dash" hidden></div>
+      </div>
+    </div>
+  </section>
+
   <section id="faq" class="section">
     <div class="wrap narrow">
       <h2>Questions brands ask</h2>
@@ -279,5 +333,6 @@
     <p><a href="https://www.theinfinisync.com" target="_blank" rel="noopener">Powered by Infinisync by Arotech</a></p>
   </div>
 </footer>
+<script src="/partners.js" defer></script>
 </body>
 </html>

@@ -246,4 +246,51 @@ export const emails = {
       until ? `Try-on stays on until ${until}, then switches off. No more invoices.` : "Try-on switches off at the end of your pilot.",
       "Changed your mind? Turn your plan back on in the portal any time before then.",
     ]),
+  // ------------------------------------------------------------------ Garrab Partners (English, then Arabic)
+  partnerApplied: (to: string, name: string): EmailMessage => ({
+    ...msg(
+      to,
+      "We got your Garrab Partners application",
+      `Thanks, ${name}`,
+      [
+        "We got your application to Garrab Partners. We read every one ourselves and reply within 3 working days.",
+        "If we approve it, you'll get your own code and link, and you can sign in at garrabb.com/#partners to follow your brands and earnings.",
+        `وصلنا طلبك للانضمام لشركاء جرّاب. بنقرا كل طلب بنفسنا وهنرد عليك خلال ٣ أيام عمل.`,
+      ],
+    ),
+    replyTo: COMPANY.partnerEmail,
+  }),
+  partnerApproved: (to: string, name: string, code: string, link: string, pct: number): EmailMessage => ({
+    ...msg(
+      to,
+      "You're a Garrab Partner: your code and link",
+      `Welcome to Garrab Partners, ${name}`,
+      [
+        `Your code: ${code}`,
+        `Your link: ${link}`,
+        `When a brand signs up with your link or types your code, it's yours. You earn ${pct}% of what that brand pays Garrab for 12 months from its first payment, paid monthly by InstaPay or Vodafone Cash.`,
+        "Please don't promise brands extra sales or a perfect fit: previews are a close guide, not a promise. No spam, and no paid ads on the Garrab name.",
+        "Sign in to see your brands, earnings and payouts:",
+        `أهلاً بيك في شركاء جرّاب. الكود بتاعك: ${code}. أي براند يسجّل باللينك بتاعك أو يكتب الكود، بتاخد ${pct}٪ من اللي بيدفعه لمدة ١٢ شهر.`,
+      ],
+      { label: "Open your partner area", url: COMPANY.partnersUrl },
+    ),
+    replyTo: COMPANY.partnerEmail,
+  }),
+  partnerRejected: (to: string, name: string): EmailMessage => ({
+    ...msg(to, "Your Garrab Partners application", `Thank you, ${name}`, [
+      "Thanks for applying to Garrab Partners. We can't take your application on right now.",
+      "If you know a brand that would like virtual try-on, you can still send them to garrabb.com.",
+      "شكراً على طلبك. مش هنقدر نضيفك دلوقتي، بس لو تعرف براند محتاج تجربة افتراضية ابعته على garrabb.com.",
+    ]),
+    replyTo: COMPANY.partnerEmail,
+  }),
+  partnerCode: (to: string, code: string): EmailMessage => ({
+    ...msg(to, `Your Garrab Partners sign-in code: ${code}`, "Your sign-in code", [
+      `Type this code on garrabb.com to open your partner area: ${code}`,
+      "It works for 15 minutes. If you didn't ask for it, ignore this email.",
+      `كود الدخول: ${code} (صالح ١٥ دقيقة).`,
+    ]),
+    replyTo: COMPANY.partnerEmail,
+  }),
 };

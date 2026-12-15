@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { accountFacts, applyPayment, createInvoice, ensurePlanInvoice } from "../src/billing/ledger.js";
 import { clearFlag, clientCode, markPaid, partnerSweep, payoutPreview, refundPayment } from "../src/billing/partners.js";
@@ -223,5 +223,65 @@ describe("client referral credit", () => {
 
   it("a brand in its pilot has no referral code yet", async () => {
     expect(await clientCode(env, await brand())).toBeNull();
+  });
+});
+
+describe("partner area (apply → approve → sign in → dashboard)", () => {
+  const APP = "https://app.test";
+  const ADMIN = { authorization: "Bearer test-admin-token-123456", "content-type": "application/json" };
+  const post = (path: string, body: unknown, cookie?: string) =>
+    exports.default.fetch(`https://api.test/v1/partners/${path}`, {
+      method: "POST",
+      headers: { origin: APP, "content-type": "application/json", ...(cookie ? { cookie } : {}) },
+      body: JSON.stringify(body),
+    });
+
+  it("works end to end, and refuses other sites", async () => {
+    const email = `sara-${uniq()}@mail.example`;
+    const form = { name: "Sara Ali", email, phone: "0100 123 4567", whatYouDo: "creator", payoutMethod: "instapay", payoutHandle: "sara@instapay", agree: true };
+    expect((await exports.default.fetch("https://api.test/v1/partners/apply", { method: "POST", headers: { origin: "https://evil.example" }, body: JSON.stringify(form) })).status).toBe(403);
+    expect((await post("apply", { ...form, agree: false })).status).toBe(400);
+    expect((await post("apply", form)).status).toBe(200);
+    const p = (await env.DB.prepare("SELECT id, status FROM partners WHERE email = ?").bind(email).first<{ id: string; status: string }>())!;
+    expect(p.status).toBe("applied");
+
+    // Not approved yet: no code is sent.
+    await post("signin", { email });
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM partner_signins WHERE partner_id = ?").bind(p.id).first()).toEqual({ n: 0 });
+
+    const ok = (await (await exports.default.fetch(`https://api.test/admin-api/partners/${p.id}/decide`, { method: "POST", headers: ADMIN, body: JSON.stringify({ decision: "approve" }) })).json()) as { code: string };
+    expect(ok.code).toMatch(/^SARAALI-\d{4}$/);
+
+    await post("signin", { email });
+    const mail = (await env.DB.prepare("SELECT subject FROM dev_outbox WHERE to_addr = ? AND subject LIKE '%sign-in code%' ORDER BY created_at DESC").bind(email).first<{ subject: string }>())!;
+    const code = /(\d{6})/.exec(mail.subject)![1]!;
+    expect((await post("verify", { email, code: "000000" === code ? "111111" : "000000" })).status).toBe(400);
+    const v = await post("verify", { email, code });
+    expect(v.status).toBe(200);
+    const cookie = v.headers.get("set-cookie")!.split(";")[0]!;
+
+    // A brand signs up with the code and pays: the dashboard shows it.
+    const a = await brand({ typed: ok.code });
+    await pay(a);
+    const me = (await (await exports.default.fetch("https://api.test/v1/partners/me", { headers: { cookie } })).json()) as {
+      code: string;
+      link: string;
+      qrSvg: string;
+      brands: { name: string; stage: string }[];
+      earnings: { pending: number };
+    };
+    expect(me.code).toBe(ok.code);
+    expect(me.link).toContain(`/start?ref=${ok.code}`);
+    expect(me.qrSvg).toContain("<svg");
+    expect(me.brands[0]?.stage).toBe("Paying");
+    expect(me.earnings.pending).toBe(70_000);
+
+    // A lead: new the first time, duplicate after.
+    const l1 = (await (await post("leads", { brandName: `Lead ${uniq()}`, instagram: "@newbrand1" }, cookie)).json()) as { duplicate: boolean };
+    expect(l1.duplicate).toBe(false);
+    const l2 = (await (await post("leads", { brandName: "Other name", instagram: "newbrand1" }, cookie)).json()) as { duplicate: boolean };
+    expect(l2.duplicate).toBe(true);
+
+    expect((await exports.default.fetch("https://api.test/v1/partners/me")).status).toBe(401);
   });
 });

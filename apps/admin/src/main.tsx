@@ -5,6 +5,7 @@ import { BillByHand, OwnPrice } from "./BillByHand.js";
 import { InstallGuide } from "./InstallGuide.js";
 import { Outreach } from "./Outreach.js";
 import { Offers } from "./Offers.js";
+import { Partners } from "./Partners.js";
 import { Support, useSupportWaiting } from "./Support.js";
 import { Usage } from "./Usage.js";
 import { BulkAdd } from "@garrab/ui/BulkAdd";
@@ -1392,7 +1393,7 @@ function App() {
   const [open, setOpen] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const supportFor = /support=([A-Z0-9]+)/.exec(location.hash)?.[1] ?? null;
-  const [tab, setTab] = useState<"dashboard" | "usage" | "onboarding" | "support" | "install" | "outreach" | "offers">(supportFor ? "support" : "dashboard");
+  const [tab, setTab] = useState<"dashboard" | "usage" | "onboarding" | "support" | "install" | "outreach" | "offers" | "partners">(supportFor ? "support" : "dashboard");
   const waiting = useSupportWaiting();
   // The brand card's "How to install" link opens the guide.
   useEffect(() => {
@@ -1429,6 +1430,7 @@ function App() {
           </a>
           <a href="#" aria-current={tab === "outreach" ? "page" : undefined} onClick={(e) => (e.preventDefault(), setTab("outreach"), setOpen(null))}>Outreach</a>
           <a href="#" aria-current={tab === "offers" ? "page" : undefined} onClick={(e) => (e.preventDefault(), setTab("offers"), setOpen(null))}>Offers</a>
+          <a href="#" aria-current={tab === "partners" ? "page" : undefined} onClick={(e) => (e.preventDefault(), setTab("partners"), setOpen(null))}>Partners</a>
           <a href="#" aria-current={tab === "install" ? "page" : undefined} onClick={(e) => (e.preventDefault(), setTab("install"), setOpen(null))}>Install guide</a>
         </nav>
       </div>
@@ -1441,6 +1443,7 @@ function App() {
       {tab === "install" && <InstallGuide onBrands={() => setTab("dashboard")} />}
       {tab === "outreach" && <Outreach />}
       {tab === "offers" && <Offers openBrand={(id) => (setOpen(id), scrollTo(0, 0))} />}
+      {tab === "partners" && <Partners openBrand={(id) => (setOpen(id), scrollTo(0, 0))} />}
       {tab === "onboarding" && (
       <>
       <div className="page-head">

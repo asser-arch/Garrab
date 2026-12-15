@@ -13,6 +13,8 @@ export interface Env {
   ENVIRONMENT: "dev" | "test" | "staging" | "prod";
   /** Origin of the frame, hosted pages and portal (our own site Worker). */
   APP_ORIGIN: string;
+  /** The marketing site (prod: https://garrabb.com), where the partner area lives. Unset: same as APP_ORIGIN. */
+  LANDING_ORIGIN?: string;
   /** Where w.js is served from, for the install snippet. */
   CDN_ORIGIN?: string;
 

@@ -14,6 +14,8 @@ export interface EmailMessage {
   subject: string;
   html: string;
   text: string;
+  /** Where replies go (partner emails: Asser's business address). */
+  replyTo?: string;
 }
 
 export interface EmailProvider {
@@ -37,7 +39,7 @@ export class ResendProvider implements EmailProvider {
           "content-type": "application/json",
           "Idempotency-Key": idempotencyKey.slice(0, 256),
         },
-        body: JSON.stringify({ from: this.from, to: [msg.to], subject: msg.subject, html: msg.html, text: msg.text }),
+        body: JSON.stringify({ from: this.from, to: [msg.to], subject: msg.subject, html: msg.html, text: msg.text, ...(msg.replyTo ? { reply_to: msg.replyTo } : {}) }),
       });
       const j = (await r.json().catch(() => ({}))) as { id?: string; name?: string; message?: string };
       if (r.ok) return { ok: true, id: j.id ?? null };

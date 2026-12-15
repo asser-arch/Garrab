@@ -152,6 +152,8 @@ export function Billing() {
         </div>
       </div>
 
+      <ReferCard />
+
       <div className="card">
         <h2>Invoices</h2>
         {b.invoices.length === 0 ? (
@@ -191,5 +193,71 @@ export function Billing() {
         )}
       </div>
     </>
+  );
+}
+
+interface Referral {
+  eligible: boolean;
+  code: string | null;
+  link: string | null;
+  referred: number;
+  earned: number;
+  waiting: number;
+}
+
+/** "Refer a brand, get a month free": paying brands share their code; a free month for each referred brand that pays. */
+function ReferCard() {
+  const [r, setR] = useState<Referral | null>(null);
+  const [copied, setCopied] = useState(false);
+  const load = async () => setR(await api<Referral>("/referral"));
+  useEffect(() => void load().catch(() => setR(null)), []);
+  if (!r || (!r.eligible && !r.code)) return null;
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1200);
+    } catch {
+      /* the link is on screen */
+    }
+  };
+  return (
+    <div className="card">
+      <h2>Refer a brand, get a month free</h2>
+      <p>
+        Know another brand that would like try-on? Share your link or code. When they pay their first invoice, your next month is free: it comes off your next invoice. Free
+        months add up, and they're credit, not cash.
+      </p>
+      {r.code && r.link ? (
+        <>
+          <p>
+            Your code: <strong style={{ fontSize: 20, letterSpacing: ".04em" }}>{r.code}</strong>
+          </p>
+          <p className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <span dir="ltr" style={{ wordBreak: "break-all" }}>
+              {r.link}
+            </span>
+            <button className="btn small ghost" onClick={() => void copy(r.link!)}>
+              {copied ? "Copied" : "Copy link"}
+            </button>
+          </p>
+          <p className="small muted">
+            {r.referred} brand{r.referred === 1 ? "" : "s"} signed up with your code · {r.earned} free month{r.earned === 1 ? "" : "s"} earned
+            {r.waiting ? ` · ${r.waiting} waiting for your next invoice` : ""}
+          </p>
+        </>
+      ) : (
+        <button
+          className="btn"
+          onClick={() =>
+            void api<{ code: string }>("/referral", { body: {} })
+              .then(load)
+              .catch(() => undefined)
+          }
+        >
+          Get my referral link
+        </button>
+      )}
+    </div>
   );
 }

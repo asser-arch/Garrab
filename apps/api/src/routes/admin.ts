@@ -27,6 +27,8 @@ import { accountFacts, applyPayment, createInvoice, ensurePlanInvoice, openPlanI
 import { accountPrice, foundingLine, offerState, paidMonths, setFounding } from "../billing/offer.js";
 import { egp as toPiastres } from "@garrab/shared/plans";
 import { decideClaim } from "../billing/instapay.js";
+import { adjust as adjustPartner, clearFlag, markPaid, newCode as newPartnerCode, partnerTerms, payoutPreview, refundPayment } from "../billing/partners.js";
+import { partnerLink } from "./partners.js";
 import { runJobNow } from "../jobs.js";
 import { googleBalance, setGoogleBalance } from "../lib/googleBalance.js";
 import { parseDimensions, setProductSize } from "../lib/dimensions.js";
@@ -1081,4 +1083,136 @@ admin.post("/accounts/:id/founding", async (c) => {
   const r = await setFounding(c.env, c.req.param("id"), body.data.on, body.data.reason, c.get("admin"));
   if (!r.ok) return c.json({ error: r.error }, 400);
   return c.json({ ok: true });
+});
+
+// ---------------------------------------------------------------------------- Garrab Partners (offer brief §2)
+
+admin.get("/partners", async (c) => {
+  const db = c.env.DB;
+  const [partners, flagged, leads, payments, preview, terms] = await Promise.all([
+    db
+      .prepare(
+        `SELECT p.id, p.type, p.name, p.email, p.phone, p.instagram, p.website, p.what_you_do, p.brands_worked_with, p.payout_method, p.payout_handle,
+                p.status, p.created_at, p.decided_at, p.account_id,
+                (SELECT code FROM referral_codes r WHERE r.partner_id = p.id AND r.active = 1 ORDER BY created_at LIMIT 1) AS code,
+                (SELECT COUNT(*) FROM referrals r WHERE r.partner_id = p.id) AS brands,
+                (SELECT COUNT(*) FROM referrals r WHERE r.partner_id = p.id AND r.status = 'paying') AS paying,
+                (SELECT COALESCE(SUM(amount), 0) FROM commissions m WHERE m.partner_id = p.id AND m.status = 'pending_hold') AS pending,
+                (SELECT COALESCE(SUM(amount), 0) FROM commissions m WHERE m.partner_id = p.id AND m.status = 'payable') AS payable,
+                (SELECT COALESCE(SUM(amount), 0) FROM commissions m WHERE m.partner_id = p.id AND m.status = 'paid') AS paid,
+                (SELECT COUNT(*) FROM referral_credits k WHERE k.partner_id = p.id AND k.forfeited_at IS NULL) AS credits
+           FROM partners p ORDER BY CASE p.status WHEN 'applied' THEN 0 ELSE 1 END, p.created_at DESC LIMIT 300`,
+      )
+      .all(),
+    db
+      .prepare(
+        `SELECT r.id, r.code, r.source, r.flag, r.locked_at, a.name AS brand, a.id AS account_id, p.name AS partner
+           FROM referrals r JOIN accounts a ON a.id = r.account_id JOIN partners p ON p.id = r.partner_id WHERE r.flag IS NOT NULL ORDER BY r.locked_at DESC LIMIT 100`,
+      )
+      .all(),
+    db
+      .prepare("SELECT l.id, l.brand_name, l.instagram, l.contact, l.status, l.created_at, p.name AS partner FROM partner_leads l JOIN partners p ON p.id = l.partner_id ORDER BY l.created_at DESC LIMIT 100")
+      .all(),
+    db
+      .prepare(
+        `SELECT y.id, y.amount, y.method, y.created_at, y.refunded_at, y.refund_reason, a.name AS brand, i.number, p.name AS partner,
+                (SELECT status FROM commissions m WHERE m.payment_id = y.id AND m.kind = 'earn') AS commission
+           FROM payments y JOIN accounts a ON a.id = y.account_id JOIN invoices i ON i.id = y.invoice_id
+           JOIN referrals r ON r.account_id = y.account_id JOIN partners p ON p.id = r.partner_id
+          ORDER BY y.created_at DESC LIMIT 50`,
+      )
+      .all(),
+    payoutPreview(c.env),
+    partnerTerms(c.env),
+  ]);
+  return c.json({ partners: partners.results, flagged: flagged.results, leads: leads.results, payments: payments.results, payouts: preview, terms });
+});
+
+admin.post("/partners/:id/decide", async (c) => {
+  const body = z.object({ decision: z.enum(["approve", "reject", "pause", "resume", "end"]), reason: Reason.optional() }).safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: "invalid" }, 400);
+  const { decision, reason } = body.data;
+  if (decision !== "approve" && decision !== "resume" && !reason) return c.json({ error: "reason_required" }, 400);
+  const p = await c.env.DB.prepare("SELECT id, name, email, status, type FROM partners WHERE id = ?").bind(c.req.param("id")).first<{ id: string; name: string; email: string; status: string; type: string }>();
+  if (!p) return c.json({ error: "not_found" }, 404);
+  const to = { approve: "approved", reject: "rejected", pause: "paused", resume: "approved", end: "ended" }[decision];
+  await c.env.DB.prepare("UPDATE partners SET status = ?, decided_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").bind(to, p.id).run();
+  let code: string | null = null;
+  if (decision === "approve") {
+    code = (await c.env.DB.prepare("SELECT code FROM referral_codes WHERE partner_id = ? AND active = 1").bind(p.id).first<{ code: string }>())?.code ?? null;
+    if (!code) {
+      code = await newPartnerCode(c.env, p.name);
+      await c.env.DB.prepare("INSERT INTO referral_codes (code, partner_id) VALUES (?, ?)").bind(code, p.id).run();
+    }
+    const t = await partnerTerms(c.env);
+    await sendOnce(c.env, { accountId: null, template: "partner_approved", dedupeKey: `partner_approved:${p.id}`, msg: emails.partnerApproved(p.email, p.name, code, partnerLink(c.env, code), t.rateBp / 100) });
+  }
+  if (decision === "reject") await sendOnce(c.env, { accountId: null, template: "partner_rejected", dedupeKey: `partner_rejected:${p.id}`, msg: emails.partnerRejected(p.email, p.name) });
+  if (decision === "end" || decision === "pause") await c.env.DB.prepare("DELETE FROM partner_sessions WHERE partner_id = ? AND ? = 'ended'").bind(p.id, to).run();
+  if (decision === "end") await c.env.DB.prepare("UPDATE referral_codes SET active = 0 WHERE partner_id = ?").bind(p.id).run();
+  await audit(c.env, null, c.get("admin"), `partner_${decision}`, reason ?? decision, { partner: p.id, from: p.status, to, code });
+  return c.json({ ok: true, code });
+});
+
+admin.post("/partners/:id/paid", async (c) => {
+  const body = z.object({ reference: z.string().trim().min(4).max(80) }).safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: "reference_required" }, 400);
+  const r = await markPaid(c.env, c.req.param("id"), body.data.reference, c.get("admin"));
+  return r.ok ? c.json(r) : c.json({ error: r.error }, 400);
+});
+
+admin.post("/partners/:id/adjust", async (c) => {
+  const body = z.object({ amountEgp: z.number().refine((n) => n !== 0 && Math.abs(n) <= 100_000), reason: Reason }).safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: "invalid" }, 400);
+  const r = await adjustPartner(c.env, c.req.param("id"), toPiastres(body.data.amountEgp), body.data.reason, c.get("admin"));
+  return r.ok ? c.json(r) : c.json({ error: r.error }, 400);
+});
+
+admin.post("/referrals/:id/clear", async (c) => {
+  const body = z.object({ reason: Reason }).safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: "reason_required" }, 400);
+  const r = await clearFlag(c.env, c.req.param("id"), body.data.reason, c.get("admin"));
+  return r.ok ? c.json(r) : c.json({ error: r.error }, 400);
+});
+
+admin.post("/referrals/:id/reject", async (c) => {
+  const body = z.object({ reason: Reason }).safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: "reason_required" }, 400);
+  const r = await c.env.DB.prepare("UPDATE referrals SET status = 'rejected' WHERE id = ?").bind(c.req.param("id")).run();
+  if (r.meta.changes !== 1) return c.json({ error: "not_found" }, 404);
+  await audit(c.env, null, c.get("admin"), "referral_rejected", body.data.reason, { referral: c.req.param("id") });
+  return c.json({ ok: true });
+});
+
+admin.post("/partner-leads/:id", async (c) => {
+  const body = z.object({ status: z.enum(["new", "contacted", "signed_up", "closed", "duplicate"]) }).safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: "invalid" }, 400);
+  await c.env.DB.prepare("UPDATE partner_leads SET status = ? WHERE id = ?").bind(body.data.status, c.req.param("id")).run();
+  return c.json({ ok: true });
+});
+
+admin.post("/payments/:id/refund", async (c) => {
+  const body = z.object({ reason: Reason }).safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: "reason_required" }, 400);
+  const r = await refundPayment(c.env, c.req.param("id"), body.data.reason, c.get("admin"));
+  return r.ok ? c.json(r) : c.json({ error: r.error }, 400);
+});
+
+admin.post("/partner-terms", async (c) => {
+  const body = z
+    .object({
+      ratePct: z.number().min(0).max(50),
+      boostedPct: z.number().min(0).max(50),
+      boostAtPaying: z.number().int().min(1).max(100),
+      payoutMinEgp: z.number().min(0).max(100_000),
+      reason: Reason,
+    })
+    .safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: "invalid" }, 400);
+  const d = body.data;
+  const before = await partnerTerms(c.env);
+  const after = { rateBp: Math.round(d.ratePct * 100), boostedRateBp: Math.round(d.boostedPct * 100), boostAtPaying: d.boostAtPaying, payoutMin: toPiastres(d.payoutMinEgp) };
+  await setSetting(c.env, "partner_terms", after);
+  await audit(c.env, null, c.get("admin"), "partner_terms_changed", d.reason, { before, after });
+  return c.json({ ok: true, terms: await partnerTerms(c.env) });
 });

@@ -185,6 +185,7 @@
         "INSTAPAY_ACCOUNT_NAME": "Asser Rostom",
         "ADMIN_ORIGIN": "https://admin.garrabb.com",
         "APP_ORIGIN": "https://app.garrabb.com",
+        "LANDING_ORIGIN": "https://garrabb.com",
         "GENLOOK_MOCK": "false",
         "GENLOOK_USD_PER_CREDIT": "0.04",
         "CDN_ORIGIN": "https://cdn.garrabb.com",

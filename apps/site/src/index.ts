@@ -89,7 +89,7 @@ async function template(req: Request, env: Env, path: string, csp: string, injec
 
 const LANDING_PAGES: Record<string, string> = { "/": "/landing.html", "/ar": "/landing-ar.html", "/ar/": "/landing-ar.html" };
 const LANDING_FILES = new Set([
-  "/landing.css", "/landing.js", "/pixel.js", "/robots.txt", "/sitemap.xml", "/llms.txt", "/og-en.png", "/og-ar.png",
+  "/landing.css", "/landing.js", "/partners.js", "/pixel.js", "/robots.txt", "/sitemap.xml", "/llms.txt", "/og-en.png", "/og-ar.png",
   "/favicon.ico", "/favicon.svg", "/favicon-32.png", "/apple-touch-icon.png", "/email-logo.png", "/email-logo-dark.png",
 ]);
 
@@ -219,6 +219,12 @@ function appRobots(env: Env): Response {
   return new Response(`${body}\n`, { headers: { ...BASE_HEADERS, "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" } });
 }
 
+/** Garrab Partners area on the landing page: /api/partners/<action> → API /v1/partners/<action>. */
+function partnersApiPath(p: string): string | null {
+  const m = /^\/api\/partners\/(apply|signin|verify|me|leads|signout|click)$/.exec(p);
+  return m ? `/v1/partners/${m[1]}` : null;
+}
+
 /** Forward to the API Worker, keeping cookies; the API checks Origin itself. */
 function forward(req: Request, env: Env, path: string): Promise<Response> {
   const url = new URL(req.url);
@@ -238,6 +244,10 @@ export default {
     if (landing && url.hostname === landing) {
       if (LANDING_PAGES[p]) return landingPage(req, env, LANDING_PAGES[p], true);
       if (LANDING_FILES.has(p)) return landingFile(req, env);
+      const partnerApi = partnersApiPath(p);
+      if (partnerApi) return forward(req, env, partnerApi);
+      if (p === "/partners" || p === "/partners/") return Response.redirect(`https://${landing}/#partners`, 302);
+      if (p === "/ar/partners") return Response.redirect(`https://${landing}/ar#partners`, 302);
       return Response.redirect(`https://${env.APP_HOST ?? landing}${p}${url.search}`, 301);
     }
 
@@ -267,6 +277,8 @@ export default {
     if (p === "/api/start" && req.method === "POST") return forward(req, env, "/v1/start");
     if (p === "/api/contact" && req.method === "POST") return forward(req, env, "/v1/contact");
     if (p === "/api/offer" && req.method === "GET") return forward(req, env, "/v1/offer");
+    const partnerApi = partnersApiPath(p); // local and staging: the landing page lives on this host
+    if (partnerApi) return forward(req, env, partnerApi);
     if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
 
     const cfg = { api: env.API_ORIGIN, turnstileSiteKey: env.TURNSTILE_SITE_KEY };

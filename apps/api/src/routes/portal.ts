@@ -2,6 +2,8 @@
  * Brand portal API (served same-origin under app.<domain>/portal-api via the site Worker).
  * Every query is scoped to the session's account: a brand only ever sees its own data.
  */
+import { clientCode } from "../billing/partners.js";
+import { partnerLink } from "./partners.js";
 import { accountFresh, invalidateStatus } from "../lib/db.js";
 import { brandUnread, brandWrites, markBrandSeen, messages } from "../lib/support.js";
 import { buildReport, defaultPeriod, readPeriod } from "../lib/report.js";
@@ -650,4 +652,36 @@ portal.post("/support", async (c) => {
   const added = await brandWrites(c.env, account, body.data.body);
   await markBrandSeen(c.env, id);
   return c.json({ messages: added.map(chatView) });
+});
+
+// ---------------------------------------------------------------------------- "Refer a brand, get a month free"
+
+/** Paying brands: their referral code and link, and the free months earned (credits come off the next invoices). */
+portal.get("/referral", async (c) => {
+  const id = acct(c);
+  const a = await c.env.DB.prepare("SELECT status FROM accounts WHERE id = ?").bind(id).first<{ status: string }>();
+  const eligible = ["active", "past_due"].includes(a?.status ?? "");
+  const code = await c.env.DB.prepare("SELECT r.code FROM partners p JOIN referral_codes r ON r.partner_id = p.id AND r.active = 1 WHERE p.account_id = ?")
+    .bind(id)
+    .first<{ code: string }>();
+  const credits = await c.env.DB.prepare(
+    "SELECT COUNT(*) AS earned, SUM(CASE WHEN applied_invoice_id IS NULL AND forfeited_at IS NULL THEN 1 ELSE 0 END) AS waiting FROM referral_credits WHERE account_id = ?",
+  )
+    .bind(id)
+    .first<{ earned: number; waiting: number | null }>();
+  const referred = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM referrals r JOIN partners p ON p.id = r.partner_id WHERE p.account_id = ?").bind(id).first<{ n: number }>();
+  return c.json({
+    eligible,
+    code: code?.code ?? null,
+    link: code ? partnerLink(c.env, code.code) : null,
+    referred: referred?.n ?? 0,
+    earned: credits?.earned ?? 0,
+    waiting: credits?.waiting ?? 0,
+  });
+});
+
+portal.post("/referral", async (c) => {
+  const code = await clientCode(c.env, acct(c));
+  if (!code) return c.json({ error: "not_paying" }, 400);
+  return c.json({ ok: true, code, link: partnerLink(c.env, code) });
 });
