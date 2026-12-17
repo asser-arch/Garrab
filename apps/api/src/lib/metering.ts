@@ -9,7 +9,7 @@ import { sendOnce } from "./email.js";
 import { emails } from "../emails.js";
 import { addDays, addMonths } from "../billing/dates.js";
 
-export type UsageKind = "tryon" | "room" | "size" | "fit_read" | "test" | "score" | "support";
+export type UsageKind = "tryon" | "room" | "size" | "fit_read" | "test" | "score" | "support" | "spots";
 /** AI calls made for shoppers: the only ones that count toward a brand's daily cap. */
 const SHOPPER_KINDS: ReadonlySet<UsageKind> = new Set(["tryon", "room", "size", "fit_read"]);
 const bumpCap = (env: Env, accountId: string, day: string) =>

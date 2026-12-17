@@ -24,6 +24,8 @@ export interface TryOnRequest {
   photoType: ImageType;
   /** Random, single-use id. Used only to delete the shopper's data at the provider. */
   oneTimeUserId: string;
+  /** Home décor: where the shopper wants the item (spot picker). Never stored. */
+  spot?: { x: number; y: number; label: string | null; marked: { bytes: Uint8Array; type: ImageType } | null } | null | undefined;
 }
 
 export type TryOnResult =
@@ -199,8 +201,11 @@ export class MockTryOnProvider implements TryOnProvider {
   /** Inspectable by tests. */
   static deleted: string[] = [];
   static failNext: TryOnErrorCode | null = null;
+  /** The spot of the last request (spot picker), for tests. */
+  static lastSpot: TryOnRequest["spot"] = null;
 
   async tryOn(req: TryOnRequest): Promise<TryOnResult> {
+    MockTryOnProvider.lastSpot = req.spot ?? null;
     if (MockTryOnProvider.failNext) {
       const code = MockTryOnProvider.failNext;
       MockTryOnProvider.failNext = null;

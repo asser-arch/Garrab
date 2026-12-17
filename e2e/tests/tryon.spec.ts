@@ -3,6 +3,7 @@ import { setDemoStatus, sql } from "./db.js";
 
 const SHOP = "http://localhost:8790";
 const APP = "http://localhost:8788";
+const shot = (name: string): string => `${process.env.SHOTS_DIR ?? "test-results"}/${name}.png`;
 const PHOTO = new URL("../fixtures/synthetic-photo.png", import.meta.url).pathname;
 
 function hostConsole(page: Page): string[] {
@@ -176,8 +177,35 @@ test("home décor brand: bio link lists pieces 'to see in your room', and a room
   await expect(page.getByRole("button", { name: "Upload a photo of your room" }).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Find my size" })).toHaveCount(0);
   await page.locator("input#photo").setInputFiles(PHOTO);
+  // Spot picker: suggested spots on their photo (1 recommended), or tap your own.
+  await expect(page.getByRole("heading", { name: "Where should it go?" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("radio", { name: /On the side table.*Recommended/ })).toHaveAttribute("aria-checked", "true");
+  await expect(page.locator(".spot-pin:not(.mine)")).toHaveCount(3);
+  await page.screenshot({ path: shot("spot-picker"), fullPage: true });
+  await page.getByRole("button", { name: "2. Wall above the sofa" }).click();
+  await expect(page.getByRole("radio", { name: /Wall above the sofa/ })).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("button", { name: "See it here" }).click();
   await expect(page.locator("img.result")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("AI preview").first()).toBeVisible();
+  // Another spot, same photo: tap your own place on it.
+  await page.getByRole("button", { name: "Try another spot" }).click();
+  const img = page.locator(".spot-img");
+  await expect(img).toBeVisible();
+  const box = (await img.boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.2, box.y + box.height * 0.3);
+  await expect(page.getByRole("radio", { name: /Your spot/ })).toHaveAttribute("aria-checked", "true");
+  await expect(page.locator(".spot-pin.mine")).toBeVisible();
+  await page.screenshot({ path: shot("spot-picker-own"), fullPage: true });
+  await page.getByRole("button", { name: "See it here" }).click();
+  await expect(page.locator("img.result")).toBeVisible({ timeout: 30_000 });
+});
+
+test("home décor in Arabic: the spot picker reads right to left", async ({ page }) => {
+  await page.goto(`${APP}/t/home-brand/prodRug01?lang=ar`);
+  await page.locator("input#photo").setInputFiles(PHOTO);
+  await expect(page.getByRole("heading", { name: "أين تريد وضعها؟" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("مقترح")).toBeVisible();
+  await page.screenshot({ path: shot("spot-picker-ar"), fullPage: true });
 });
 
 test("an iPhone HEIC photo works even where the browser can't open HEIC (Chrome on a Mac)", async ({ page }) => {

@@ -85,11 +85,22 @@ export function tryOnPrompt(req: TryOnRequest): string {
 /** Room preview (home décor brands): the product placed in the shopper's own room. */
 export function roomPrompt(req: TryOnRequest): string {
   const p = req.product;
+  const spot = req.spot ?? null;
   return [
-    "Image 1 is a photo of a real room. The following images are product photos of one home décor item:",
+    spot?.marked
+      ? "Image 1 is a photo of a real room. Image 2 is the same room with a red ring marking where the shopper wants the item. The following images are product photos of one home décor item:"
+      : "Image 1 is a photo of a real room. The following images are product photos of one home décor item:",
     `"${p.title}". ${p.description}`.slice(0, 900),
-    "Create one photorealistic image of the SAME room with this item placed where it would naturally go",
-    "(a rug on the floor, a cushion on a sofa or bed, bedding on the bed, a lamp on a table or the floor, art or a mirror on a wall).",
+    ...(spot
+      ? [
+          `Create one photorealistic image of the SAME room (image 1) with this item placed at the spot the shopper chose: ${spot.marked ? "where the red ring is in image 2, " : ""}about ${Math.round(spot.x)}% from the left and ${Math.round(spot.y)}% from the top of the photo${spot.label ? ` (${spot.label})` : ""}.`,
+          "Make it sit naturally on the nearest suitable surface at that spot (floor, wall, table, shelf, sofa or bed); if that exact point can't hold the item, use the closest place that can.",
+          ...(spot.marked ? ["Never draw the red ring or any marker in the result."] : []),
+        ]
+      : [
+          "Create one photorealistic image of the SAME room with this item placed where it would naturally go",
+          "(a rug on the floor, a cushion on a sofa or bed, bedding on the bed, a lamp on a table or the floor, art or a mirror on a wall).",
+        ]),
     "Keep the room's layout, walls, furniture, light and camera angle unchanged. Keep the item's real colour, pattern, material and a believable size for the room.",
     ...(isBedding(p.title, p.description) ? [BEDDING_HINT] : []),
     ...(p.size ? [scaleHint(p.size)] : []),
@@ -121,6 +132,7 @@ export class GeminiTryOnProvider implements TryOnProvider {
       store: false, // never let Google keep shopper photos as stored interactions
       input: [
         { type: "image", mime_type: req.photoType === "image/heic" ? "image/heic" : req.photoType, data: toBase64(req.photo) },
+        ...(this.mode === "room" && req.spot?.marked ? [{ type: "image", mime_type: req.spot.marked.type, data: toBase64(req.spot.marked.bytes) }] : []),
         ...productImages.map((i) => ({ type: "image", mime_type: i.mime, data: i.data })),
         { type: "text", text: this.mode === "room" ? roomPrompt(req) : tryOnPrompt(req) },
       ],

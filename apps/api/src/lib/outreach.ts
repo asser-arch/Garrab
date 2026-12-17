@@ -13,7 +13,7 @@ import { sniffImage, stripJpegMetadata } from "./photo.js";
 import { productPhotoUrl } from "./products.js";
 import { fixtureLabel, listFixtures } from "../onboarding/tests.js";
 import { toBase64 } from "../providers/google.js";
-import { tryOnProvider, type TryOnProvider } from "../providers/tryon.js";
+import { tryOnProvider, type TryOnProvider, type TryOnRequest } from "../providers/tryon.js";
 
 /** Stands in for an account id in photo addresses and usage rows (26 characters, like an account id). */
 export const OUTREACH_ID = "OUTREACH000000000000000000";
@@ -103,6 +103,8 @@ export async function outreachPreview(
     size?: string | null;
     /** Home décor: words from the product page (recognises bedding, etc.). */
     description?: string;
+    /** Home décor: where to put the piece in the room (spot picker). */
+    spot?: TryOnRequest["spot"];
   },
   deps: { tryon?: TryOnProvider } = {},
 ): Promise<{ ok: true; product: string; preview: string; fixture: string } | { ok: false; error: string }> {
@@ -145,6 +147,7 @@ export async function outreachPreview(
       photo,
       photoType,
       oneTimeUserId,
+      spot: input.mode === "room" ? (input.spot ?? null) : null,
     });
     await tryon.deleteUserData(oneTimeUserId);
     await recordUsage(env, OUTREACH_USAGE, "test", tryon.name, r.ok, r.ok ? r.costMicroUsd : 0, r.ok ? null : r.code);

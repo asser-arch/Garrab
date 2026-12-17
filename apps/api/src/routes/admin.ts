@@ -21,7 +21,7 @@ import { log } from "../lib/log.js";
 import { readPeriod } from "../lib/report.js";
 import { uploadProduct } from "./portal.js";
 import { adminWrites, messages as supportMessages, threads as supportThreads } from "../lib/support.js";
-import { cycleStartOf } from "../lib/metering.js";
+import { cycleStartOf, recordUsage } from "../lib/metering.js";
 import { addDays } from "../billing/dates.js";
 import { accountFacts, applyPayment, createInvoice, ensurePlanInvoice, openPlanInvoice, payUrl, pdfUrl, reconcileAccount } from "../billing/ledger.js";
 import { accountPrice, foundingLine, offerState, paidMonths, setFounding } from "../billing/offer.js";
@@ -32,9 +32,10 @@ import { partnerLink } from "./partners.js";
 import { runJobNow } from "../jobs.js";
 import { googleBalance, setGoogleBalance } from "../lib/googleBalance.js";
 import { parseDimensions, setProductSize } from "../lib/dimensions.js";
-import { imageFromLink, outreachPreview } from "../lib/outreach.js";
+import { imageFromLink, OUTREACH_USAGE, outreachPreview } from "../lib/outreach.js";
 import { fixtureLabel, listFixtures } from "../onboarding/tests.js";
-import { sniffImage } from "../lib/photo.js";
+import { sniffImage, type ImageType } from "../lib/photo.js";
+import { spotsProvider } from "../providers/spots.js";
 import { toBase64 } from "../providers/google.js";
 import { buildDigest } from "../ops/digest.js";
 import { STEP_LABEL, advance, overrideStep, portalUrl, type Step } from "../onboarding/machine.js";
@@ -610,9 +611,60 @@ admin.post("/outreach/preview", async (c) => {
     if (!type) return c.json({ error: "not_an_image", reason: "Use a JPG, PNG, WEBP or iPhone (HEIC) photo of the person or room." }, 415);
     own = { bytes, type };
   }
-  const r = await outreachPreview(c.env, { product, title, mode, fixture, own, size, description: pageText });
+  // Home décor: where to put it (spot picker), plus a small copy of the room with the spot ringed.
+  let spot: { x: number; y: number; label: string | null; marked: { bytes: Uint8Array; type: ImageType } | null } | null = null;
+  if (mode === "room" && form.get("spotX") !== null) {
+    const x = Number(form.get("spotX"));
+    const y = Number(form.get("spotY"));
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) return c.json({ error: "invalid", reason: "That spot isn't on the photo." }, 400);
+    const sl = String(form.get("spotLabel") ?? "").trim().slice(0, 60) || null;
+    const mf = form.get("spotPhoto");
+    let marked: { bytes: Uint8Array; type: ImageType } | null = null;
+    if (mf instanceof File && mf.size > 0 && mf.size <= 4 * 1024 * 1024) {
+      const b = new Uint8Array(await mf.arrayBuffer());
+      const t = sniffImage(b);
+      if (t) marked = { bytes: b, type: t };
+    }
+    spot = { x, y, label: sl, marked };
+  }
+  const r = await outreachPreview(c.env, { product, title, mode, fixture, own, size, description: pageText, spot });
   await audit(c.env, null, c.get("admin"), "outreach_preview", r.ok ? "made" : r.error, { title, mode, size });
   return r.ok ? c.json({ ...r, size, sizeFrom: typedSize ? "you" : pageSize ? "page" : null }) : c.json({ error: "failed", reason: r.error }, 502);
+});
+
+/**
+ * Outreach, home décor: suggest 2–3 places in the chosen room (a stock room, or one you upload) for the piece.
+ * The uploaded room is used for this call only and never stored.
+ */
+admin.post("/outreach/spots", async (c) => {
+  const form = await c.req.formData().catch(() => null);
+  if (!form) return c.json({ error: "invalid" }, 400);
+  let photo: Uint8Array | null = null;
+  const own = form.get("own");
+  if (own instanceof File && own.size > 0) {
+    if (own.size > 10 * 1024 * 1024) return c.json({ error: "too_large", reason: "That room photo is too big (max 10 MB)." }, 413);
+    photo = new Uint8Array(await own.arrayBuffer());
+  } else {
+    const rooms = await listFixtures(c.env, "room", "all");
+    const key = rooms[Math.min(Math.max(Math.floor(Number(form.get("fixture") ?? 0)) || 0, 0), rooms.length - 1)];
+    const o = key ? await c.env.FILES.get(key) : null;
+    if (o) photo = new Uint8Array(await o.arrayBuffer());
+  }
+  const type = photo ? sniffImage(photo) : null;
+  if (!photo || !type) return c.json({ error: "not_an_image", reason: "Pick a room or upload a JPG, PNG, WEBP or iPhone photo." }, 415);
+  let title = String(form.get("title") ?? "").trim().slice(0, 120);
+  let description = "";
+  const link = String(form.get("link") ?? "").trim();
+  if (!title && link && httpUrl(1000).safeParse(link).success) {
+    const got = await imageFromLink(link);
+    if (!("error" in got)) description = (got.pageText ?? "").slice(0, 600);
+  }
+  title ||= "Home décor piece";
+  const size = String(form.get("size") ?? "").trim().slice(0, 80) || parseDimensions(title, description);
+  const provider = spotsProvider(c.env);
+  const r = await provider.suggest({ title, description, size, photo, photoType: type });
+  await recordUsage(c.env, OUTREACH_USAGE, "spots", provider.name, r.spots.length > 0, r.costMicroUsd, r.spots.length ? null : "no_spots");
+  return c.json({ spots: r.spots });
 });
 
 /** The stock models / rooms to choose from (small previews for the admin). */

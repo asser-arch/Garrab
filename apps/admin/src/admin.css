@@ -171,3 +171,14 @@ button.preview.zoom:focus-visible { outline: 3px solid var(--teal); outline-offs
 .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 16px; margin-bottom: 8px; }
 .form-grid label, .card > label { display: block; font-size: 14px; }
 .card > label textarea { width: 100%; }
+
+/* Outreach spot picker (home décor) */
+.spot-stage { position: relative; max-width: 520px; border-radius: 12px; overflow: hidden; cursor: crosshair; line-height: 0; }
+.spot-stage img { display: block; width: 100%; height: auto; }
+.spot-pin { position: absolute; transform: translate(-50%, -50%); width: 34px; height: 34px; border-radius: 50%; padding: 0;
+  display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 15px; line-height: 1;
+  background: #FCFBF8; color: #0F1A13; border: 3px solid #FCFBF8; box-shadow: 0 0 0 2px rgba(15,26,19,.6); cursor: pointer; }
+.spot-pin.on { background: #143822; color: #FCFBF8; box-shadow: 0 0 0 3px #F3D6A8; }
+.spot-pin.mine { pointer-events: none; }
+.spot-list { margin: 8px 0 0; padding-inline-start: 20px; }
+.spot-list .linkish.on { font-weight: 700; text-decoration: underline; }

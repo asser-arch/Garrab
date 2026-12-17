@@ -125,6 +125,96 @@ function save(dataUrl: string, name: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+interface Spot {
+  x: number;
+  y: number;
+  label: string;
+  labelAr: string;
+}
+
+/** The room with numbered pins (1 = recommended); click anywhere to put your own. */
+function SpotPicker(props: { src: string; spots: Spot[]; spot: { x: number; y: number; label: string | null } | null; onPick: (s: { x: number; y: number; label: string | null }) => void }) {
+  const { src, spots, spot, onPick } = props;
+  const imgRef = useRef<HTMLImageElement>(null);
+  const isSuggested = (p: Spot): boolean => !!spot && spot.x === p.x && spot.y === p.y;
+  const mine = spot && !spots.some(isSuggested) ? spot : null;
+  return (
+    <>
+      <div
+        className="spot-stage"
+        onClick={(e) => {
+          const r = imgRef.current?.getBoundingClientRect();
+          if (!r?.width) return;
+          const x = Math.round(Math.min(100, Math.max(0, ((e.clientX - r.left) / r.width) * 100)) * 10) / 10;
+          const y = Math.round(Math.min(100, Math.max(0, ((e.clientY - r.top) / r.height) * 100)) * 10) / 10;
+          onPick({ x, y, label: null });
+        }}
+      >
+        <img ref={imgRef} src={src} alt="The room: click to choose where the piece goes" />
+        {spots.map((p, i) => (
+          <button
+            key={`${p.x}-${p.y}`}
+            type="button"
+            className={`spot-pin ${isSuggested(p) ? "on" : ""}`}
+            style={{ left: `${p.x}%`, top: `${p.y}%` }}
+            aria-label={`${i + 1}. ${p.label}${i === 0 ? " (recommended)" : ""}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onPick({ x: p.x, y: p.y, label: p.label });
+            }}
+          >
+            {i + 1}
+          </button>
+        ))}
+        {mine && (
+          <span className="spot-pin on mine" style={{ left: `${mine.x}%`, top: `${mine.y}%` }} aria-hidden="true">
+            ★
+          </span>
+        )}
+      </div>
+      {spots.length > 0 && (
+        <ol className="spot-list small">
+          {spots.map((p, i) => (
+            <li key={`${p.x}-${p.y}`}>
+              <button type="button" className={`linkish ${isSuggested(p) ? "on" : ""}`} onClick={() => onPick({ x: p.x, y: p.y, label: p.label })}>
+                {p.label}
+              </button>
+              {i === 0 && <span className="soft"> · recommended</span>}
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
+}
+
+/** A small copy of the room with a red ring on the spot, so the AI sees exactly where. Null if it can't be drawn. */
+async function markSpot(src: string, x: number, y: number): Promise<Blob | null> {
+  try {
+    const img = new Image();
+    img.src = src;
+    await img.decode();
+    const scale = Math.min(1, 768 / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.round(img.naturalWidth * scale);
+    const h = Math.round(img.naturalHeight * scale);
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const g = c.getContext("2d");
+    if (!g) return null;
+    g.drawImage(img, 0, 0, w, h);
+    const r = Math.max(14, Math.round(Math.min(w, h) * 0.06));
+    g.lineWidth = Math.max(4, Math.round(r / 3));
+    g.strokeStyle = "#FF1E1E";
+    g.beginPath();
+    g.arc((x / 100) * w, (y / 100) * h, r, 0, Math.PI * 2);
+    g.stroke();
+    return await new Promise<Blob | null>((res) => c.toBlob(res, "image/jpeg", 0.8));
+  } catch {
+    return null; // e.g. an iPhone (HEIC) photo the browser can't draw: the position is still sent
+  }
+}
+
 export function Outreach() {
   const [mode, setMode] = useState<Mode>("person");
   const [fixtures, setFixtures] = useState<Record<Mode, { label: string; src: string }[]>>({ person: [], room: [] });
@@ -143,6 +233,10 @@ export function Outreach() {
   const [result, setResult] = useState<Result | null>(null);
   const [card, setCard] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  // Home décor: where the piece goes (null = the AI chooses).
+  const [spots, setSpots] = useState<Spot[] | null>(null);
+  const [spot, setSpot] = useState<{ x: number; y: number; label: string | null } | null>(null);
+  const [finding, setFinding] = useState(false);
   const [phoneShare] = useState(() => isPhone() && canShareFiles());
 
   useEffect(() => {
@@ -155,6 +249,8 @@ export function Outreach() {
   }, [result, brand, lang, mode, usedOwn]);
   // A new person/room photo for each kind: forget the old one when switching fashion ↔ home décor.
   const pickOwn = (f: File | null): void => {
+    setSpots(null);
+    setSpot(null);
     if (ownUrl) URL.revokeObjectURL(ownUrl);
     setOwnFile(f);
     setOwnUrl(f ? URL.createObjectURL(f) : null);
@@ -177,6 +273,13 @@ export function Outreach() {
       if (mode === "room" && size.trim()) fd.set("size", size.trim());
       fd.set("fixture", String(fixture === "own" ? 0 : fixture));
       if (fixture === "own" && ownFile) fd.set("own", ownFile);
+      if (mode === "room" && spot) {
+        fd.set("spotX", String(spot.x));
+        fd.set("spotY", String(spot.y));
+        if (spot.label) fd.set("spotLabel", spot.label);
+        const marked = roomSrc ? await markSpot(roomSrc, spot.x, spot.y) : null;
+        if (marked) fd.set("spotPhoto", marked, "spot.jpg");
+      }
       const r = await fetch("/admin-api/outreach/preview", { method: "POST", body: fd });
       const j = (await r.json().catch(() => ({}))) as Result & { reason?: string; error?: string };
       if (!r.ok) throw new Error(j.reason ?? j.error ?? `HTTP ${r.status}`);
@@ -186,6 +289,32 @@ export function Outreach() {
       setErr(e instanceof Error ? e.message : "Something went wrong. Try again.");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const roomSrc = mode === "room" ? (fixture === "own" ? ownUrl : (fixtures.room[fixture]?.src ?? null)) : null;
+  const suggest = async (): Promise<void> => {
+    setErr(null);
+    if (fixture === "own" && !ownFile) return setErr("Upload the room photo first, or pick one of ours.");
+    setFinding(true);
+    try {
+      const fd = new FormData();
+      fd.set("title", title.trim());
+      if (!file && link.trim()) fd.set("link", link.trim());
+      if (size.trim()) fd.set("size", size.trim());
+      fd.set("fixture", String(fixture === "own" ? 0 : fixture));
+      if (fixture === "own" && ownFile) fd.set("own", ownFile);
+      const r = await fetch("/admin-api/outreach/spots", { method: "POST", body: fd });
+      const j = (await r.json().catch(() => ({}))) as { spots?: Spot[]; reason?: string };
+      if (!r.ok) throw new Error(j.reason ?? `HTTP ${r.status}`);
+      const list = j.spots ?? [];
+      setSpots(list);
+      setSpot(list[0] ? { x: list[0].x, y: list[0].y, label: list[0].label } : null);
+      if (!list.length) setErr("No clear spots found in this room. Click on the photo to choose one, or let the AI choose.");
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Couldn't suggest spots. Try again.");
+    } finally {
+      setFinding(false);
     }
   };
 
@@ -285,7 +414,7 @@ export function Outreach() {
             <div className="fixture-pick">
               {list.map((f, i) => (
                 <label key={f.label} className={fixture === i ? "on" : ""}>
-                  <input type="radio" name="o-fix" checked={fixture === i} onChange={() => setFixture(i)} className="sr-only" />
+                  <input type="radio" name="o-fix" checked={fixture === i} onChange={() => (setFixture(i), setSpots(null), setSpot(null))} className="sr-only" />
                   <img src={f.src} alt={f.label} />
                   <span>{f.label}</span>
                 </label>
@@ -308,6 +437,26 @@ export function Outreach() {
                 : "Your own: any person photo, e.g. one the customer sent. Full body, standing, good light. Only with their permission; it's used for this one preview and never saved."}
             </p>
           </fieldset>
+
+          {mode === "room" && roomSrc && (
+            <fieldset className="seg-field">
+              <legend>Where in the room</legend>
+              <SpotPicker src={roomSrc} spots={spots ?? []} spot={spot} onPick={setSpot} />
+              <div className="row">
+                <button className="btn ghost" type="button" onClick={() => void suggest()} disabled={finding}>
+                  {finding ? "Finding spots…" : spots ? "Suggest again" : "Suggest spots"}
+                </button>
+                <button className="btn ghost" type="button" onClick={() => setSpot(null)} disabled={!spot}>
+                  Let the AI choose
+                </button>
+              </div>
+              <p className="small muted" style={{ margin: 0 }}>
+                {spot
+                  ? `Placing it: ${spot.label ?? `your spot (${Math.round(spot.x)}% across, ${Math.round(spot.y)}% down)`}.`
+                  : "The AI chooses the spot. Press Suggest spots for 2–3 options (1 is recommended), or click on the photo to choose your own."}
+              </p>
+            </fieldset>
+          )}
 
           <p>
             <button className="btn" type="submit" disabled={busy}>

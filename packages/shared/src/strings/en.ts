@@ -68,6 +68,16 @@ export const en = {
   sizeLow: "We're less sure about this one, so check the size notes too.",
   sizeBack: "Back",
   sizeError: "We couldn't suggest a size just now. Please try again.",
+  spotTitle: "Where should it go?",
+  spotFinding: "Finding the best spots in your room…",
+  spotIntro: "Pick a spot, or tap anywhere on your photo to choose your own.",
+  spotIntroNone: "Tap where you want it on your photo, or let us choose.",
+  spotRecommended: "Recommended",
+  spotYours: "Your spot",
+  spotAuto: "Let us choose",
+  spotGo: "See it here",
+  spotAgain: "Try another spot",
+  spotPhoto: "Your room photo. Tap to choose a spot.",
 } as const;
 
 export type StringKey = keyof typeof en;
@@ -133,4 +143,14 @@ export const TRY_ON_KEYS = [
   "sizeLow",
   "sizeBack",
   "sizeError",
+  "spotTitle",
+  "spotFinding",
+  "spotIntro",
+  "spotIntroNone",
+  "spotRecommended",
+  "spotYours",
+  "spotAuto",
+  "spotGo",
+  "spotAgain",
+  "spotPhoto",
 ] as const satisfies readonly StringKey[];

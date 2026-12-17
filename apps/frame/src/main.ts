@@ -41,6 +41,15 @@ interface State {
   look?: Look | null;
   resultUrl: string | null;
   hadPhoto: boolean;
+  /** Home décor: the prepared room photo and the suggested spots, kept in memory only for "Try another spot". */
+  room?: { photo: Blob; name: string; url: string; spots: Spot[] | null } | null;
+}
+
+interface Spot {
+  x: number;
+  y: number;
+  label: string;
+  labelAr: string;
 }
 
 const cfg = window.__GARRAB__;
@@ -379,8 +388,19 @@ function resultScreen(st: State, url: string): void {
     h("p", { class: "small" }, t.disclaimer),
     buy,
     dl,
+    st.room ? anotherSpot(st) : null,
     closeButton(st),
   );
+}
+
+function anotherSpot(st: State): HTMLElement {
+  const b = h("button", { type: "button", class: "btn ghost" }, st.t.spotAgain);
+  b.addEventListener("click", () => {
+    if (st.resultUrl) URL.revokeObjectURL(st.resultUrl);
+    st.resultUrl = null;
+    if (st.room) spotScreen(st);
+  });
+  return b;
 }
 
 function closeButton(st: State): HTMLElement {
@@ -393,6 +413,8 @@ function closeButton(st: State): HTMLElement {
 function wipe(st: State): void {
   if (st.resultUrl) URL.revokeObjectURL(st.resultUrl);
   st.resultUrl = null;
+  if (st.room) URL.revokeObjectURL(st.room.url);
+  st.room = null;
 }
 
 function close(st: State): void {
@@ -545,15 +567,186 @@ async function run(st: State, file: File): Promise<void> {
   const t = st.t;
   wipe(st);
   st.hadPhoto = true;
-  progressScreen(st);
-  sendEvent(st, "try_on_started");
   let photo: Blob;
+  if (st.kind === "decor") {
+    show(h("div", { class: "progress", "aria-busy": "true" }, h("div", { class: "spinner", "aria-hidden": "true" }), h("h1", { tabindex: "-1" }, t.spotFinding)));
+    announce(t.spotFinding);
+  } else progressScreen(st);
   try {
     photo = await prepare(file);
   } catch {
     startScreen(st, t.error);
     return;
   }
+  const name = photo === file ? file.name || "photo.heic" : "photo.jpg";
+  if (st.kind === "decor") {
+    st.room = { photo, name, url: URL.createObjectURL(photo), spots: null };
+    st.room.spots = await findSpots(st, photo, name);
+    if (!st.room) return; // closed meanwhile
+    spotScreen(st);
+    return;
+  }
+  await preview(st, photo, name, null);
+}
+
+/** Ask for 2–3 good places in the room. Any failure: no suggestions (the shopper taps, or we choose). */
+async function findSpots(st: State, photo: Blob, name: string): Promise<Spot[]> {
+  try {
+    const form = new FormData();
+    form.set("ctx", st.ctx);
+    form.set("product", st.productId);
+    form.set("photo", photo, name);
+    const r = await fetch(`${cfg.api}/v1/tryon/spots`, { method: "POST", body: form, credentials: "omit", signal: AbortSignal.timeout(25_000) });
+    if (!r.ok) return [];
+    const j = (await r.json()) as { spots?: Spot[] };
+    return (j.spots ?? []).filter((p) => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100).slice(0, 3);
+  } catch {
+    return [];
+  }
+}
+
+/** The room photo with numbered pins (the first is recommended); tap anywhere to place your own. */
+function spotScreen(st: State): void {
+  const t = st.t;
+  const room = st.room;
+  if (!room) return startScreen(st);
+  const spots = room.spots ?? [];
+  const ar = st.lang === "ar";
+  const label = (p: Spot): string => (ar ? p.labelAr || p.label : p.label);
+  // chosen: index into spots, "custom", or "auto" (no spot: the AI chooses)
+  let chosen: number | "custom" | "auto" = spots.length ? 0 : "auto";
+  let custom: { x: number; y: number } | null = null;
+
+  const img = h("img", { src: room.url, alt: "", class: "spot-img" });
+  const pins = spots.map((p, i) => {
+    const b = h("button", { type: "button", class: "spot-pin", "aria-label": `${i + 1}. ${label(p)}` }, String(i + 1));
+    // Set through the style object: the page's security rules block inline style attributes.
+    b.style.left = `${p.x}%`;
+    b.style.top = `${p.y}%`;
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      chosen = i;
+      paint();
+    });
+    return b;
+  });
+  const mine = h("span", { class: "spot-pin mine", "aria-hidden": "true", hidden: "" }, "★");
+  const stage = h("div", { class: "spot-stage", role: "button", tabindex: "0", "aria-label": t.spotPhoto }, img, ...pins, mine);
+  const place = (clientX: number, clientY: number): void => {
+    const r = img.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const x = Math.min(100, Math.max(0, ((clientX - r.left) / r.width) * 100));
+    const y = Math.min(100, Math.max(0, ((clientY - r.top) / r.height) * 100));
+    custom = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
+    chosen = "custom";
+    paint();
+  };
+  stage.addEventListener("click", (e) => place(e.clientX, e.clientY));
+  stage.addEventListener("keydown", (e) => {
+    // Keyboard: Enter/Space puts your own spot in the middle; arrow keys move it.
+    const step: Record<string, [number, number]> = { ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, -5], ArrowDown: [0, 5] };
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      custom = custom ?? { x: 50, y: 50 };
+      chosen = "custom";
+      paint();
+    } else if (step[e.key]) {
+      e.preventDefault();
+      const [dx, dy] = step[e.key]!;
+      const c0 = custom ?? { x: 50, y: 50 };
+      custom = { x: Math.min(100, Math.max(0, c0.x + dx)), y: Math.min(100, Math.max(0, c0.y + dy)) };
+      chosen = "custom";
+      paint();
+    }
+  });
+
+  const options = h("div", { class: "spot-list", role: "radiogroup", "aria-label": t.spotTitle });
+  const opt = (key: number | "custom" | "auto", text: string, tag?: string): HTMLButtonElement => {
+    const b = h("button", { type: "button", class: "spot-opt", role: "radio", "aria-checked": "false" }, text, tag ? h("span", { class: "spot-tag" }, tag) : null);
+    b.addEventListener("click", () => {
+      chosen = key;
+      if (key === "custom" && !custom) custom = { x: 50, y: 50 };
+      paint();
+    });
+    return b;
+  };
+  const optButtons: [number | "custom" | "auto", HTMLButtonElement][] = spots.map((p, i) => [i, opt(i, `${i + 1}. ${label(p)}`, i === 0 ? t.spotRecommended : undefined)]);
+  const customOpt = opt("custom", `★ ${t.spotYours}`);
+  customOpt.hidden = true;
+  optButtons.push(["custom", customOpt], ["auto", opt("auto", t.spotAuto)]);
+  for (const [, b] of optButtons) options.append(b);
+
+  function paint(): void {
+    pins.forEach((b, i) => b.classList.toggle("on", chosen === i));
+    mine.hidden = chosen !== "custom" || !custom;
+    if (custom) {
+      mine.style.left = `${custom.x}%`;
+      mine.style.top = `${custom.y}%`;
+    }
+    customOpt.hidden = !custom;
+    for (const [k, b] of optButtons) b.setAttribute("aria-checked", String(k === chosen));
+  }
+  paint();
+
+  const go = h("button", { type: "button", class: "btn primary" }, t.spotGo);
+  go.addEventListener("click", () => {
+    const sp =
+      chosen === "auto"
+        ? null
+        : chosen === "custom"
+          ? custom && { x: custom.x, y: custom.y, label: null }
+          : { x: spots[chosen]!.x, y: spots[chosen]!.y, label: spots[chosen]!.label };
+    void preview(st, room.photo, room.name, sp);
+  });
+  show(
+    h("h1", { tabindex: "-1", class: "title" }, t.spotTitle),
+    h("p", { class: "small" }, spots.length ? t.spotIntro : t.spotIntroNone),
+    stage,
+    options,
+    go,
+    closeButton(st),
+  );
+}
+
+/** The room photo, smaller, with a red ring on the chosen spot: shows the AI exactly where the shopper means. */
+async function markedRoom(photo: Blob, x: number, y: number): Promise<Blob | null> {
+  try {
+    const bmp = await createImageBitmap(photo);
+    const scale = Math.min(1, 768 / Math.max(bmp.width, bmp.height));
+    const w = Math.round(bmp.width * scale);
+    const hh = Math.round(bmp.height * scale);
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = hh;
+    const g = c.getContext("2d");
+    if (!g) return null;
+    g.drawImage(bmp, 0, 0, w, hh);
+    bmp.close();
+    const r = Math.max(14, Math.round(Math.min(w, hh) * 0.06));
+    g.lineWidth = Math.max(4, Math.round(r / 3));
+    g.strokeStyle = "#FF1E1E";
+    g.beginPath();
+    g.arc((x / 100) * w, (y / 100) * hh, r, 0, Math.PI * 2);
+    g.stroke();
+    const out = await new Promise<Blob | null>((res) => c.toBlob(res, "image/jpeg", 0.8));
+    c.width = 0;
+    c.height = 0;
+    return out;
+  } catch {
+    return null; // e.g. a HEIC the browser can't draw: the position in words is still sent
+  }
+}
+
+async function preview(st: State, photo: Blob, name: string, spot: { x: number; y: number; label: string | null } | null): Promise<void> {
+  const t = st.t;
+  // A failed room preview goes back to the spot picker (same photo); otherwise to the start.
+  const back = (msg: string): void => {
+    if (!st.room) return startScreen(st, msg);
+    spotScreen(st);
+    root.prepend(h("p", { class: "error", role: "alert" }, msg));
+  };
+  progressScreen(st);
+  sendEvent(st, "try_on_started");
   try {
     const form = new FormData();
     form.set("ctx", st.ctx);
@@ -569,14 +762,25 @@ async function run(st: State, file: File): Promise<void> {
       /* storage blocked: count this preview */
     }
     if (!counted) form.set("newShopper", "1");
-    form.set("photo", photo, photo === file ? file.name || "photo.heic" : "photo.jpg");
+    form.set("photo", photo, name);
+    if (spot) {
+      form.set("spotX", String(spot.x));
+      form.set("spotY", String(spot.y));
+      if (spot.label) form.set("spotLabel", spot.label);
+      const marked = await markedRoom(photo, spot.x, spot.y);
+      if (marked) form.set("spotPhoto", marked, "spot.jpg");
+    }
     const r = await fetch(`${cfg.api}/v1/tryon`, { method: "POST", body: form, credentials: "omit" });
     if (!r.ok) {
       const code = ((await r.json().catch(() => ({}))) as { error?: string }).error ?? "";
       // Only blame the photo when the photo was the problem.
       // (A refusal is usually the AI's whim on an ordinary photo: "try again", not "use a clearer photo".)
       const photoProblem = code === "bad_photo" || code.startsWith("photo");
-      startScreen(st, code === "unavailable" || code === "quota" || code === "session_expired" ? t.unavailable : photoProblem ? t.error : t.errorRetry);
+      const msg = code === "unavailable" || code === "quota" || code === "session_expired" ? t.unavailable : photoProblem ? t.error : t.errorRetry;
+      if (photoProblem || msg === t.unavailable) {
+        wipe(st);
+        startScreen(st, msg);
+      } else back(msg);
       return;
     }
     try {
@@ -589,7 +793,7 @@ async function run(st: State, file: File): Promise<void> {
     sendEvent(st, "try_on_completed");
     resultScreen(st, st.resultUrl);
   } catch {
-    startScreen(st, t.errorRetry); // bot check or network: not the photo
+    back(t.errorRetry); // bot check or network: not the photo
   }
 }
 
