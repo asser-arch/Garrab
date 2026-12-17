@@ -182,3 +182,7 @@ button.preview.zoom:focus-visible { outline: 3px solid var(--teal); outline-offs
 .spot-pin.mine { pointer-events: none; }
 .spot-list { margin: 8px 0 0; padding-inline-start: 20px; }
 .spot-list .linkish.on { font-weight: 700; text-decoration: underline; }
+
+/* Checkboxes and radio buttons: normal size everywhere (the text-box styles above made them huge). */
+input[type="checkbox"]:not(.sr-only), input[type="radio"]:not(.sr-only) { width: 18px; height: 18px; min-height: 18px; min-width: 18px; flex: none; margin: 0; padding: 0; accent-color: #143822; }
+.filter-check { display: inline-flex; gap: 8px; align-items: center; margin: 0 0 8px; white-space: nowrap; cursor: pointer; }

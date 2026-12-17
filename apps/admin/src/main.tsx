@@ -1261,7 +1261,7 @@ function Dashboard({ open }: { open: (id: string) => void }) {
           </div>
         ) : (
         <div className="table-wrap">
-        <label className="small" style={{ display: "inline-flex", gap: 6, alignItems: "center", margin: "0 0 8px" }}>
+        <label className="small filter-check">
           <input type="checkbox" checked={foundingOnly} onChange={(e) => setFoundingOnly(e.target.checked)} /> Founding brands only
         </label>
         <table>
