@@ -44,13 +44,12 @@ const SCHEMA = {
       items: {
         type: "object",
         properties: {
-          x: { type: "number" },
-          y: { type: "number" },
+          point: { type: "array", items: { type: "number" } },
           label: { type: "string" },
           label_ar: { type: "string" },
           surface: { type: "string", enum: [...SURFACES] },
         },
-        required: ["x", "y", "label", "label_ar", "surface"],
+        required: ["point", "label", "label_ar", "surface"],
       },
     },
   },
@@ -65,7 +64,7 @@ export function spotsPrompt(i: Pick<SpotsInput, "title" | "description" | "size"
     "Use the right surface for the item: rugs on open floor; art, mirrors and wall clocks on an empty wall area; vases, lamps and small objects on a table, shelf or console; cushions on a sofa, bed or chair; floor lamps, plants and large vases on the floor beside furniture.",
     ...(isBedding(i.title, i.description) ? ["This is bedding: the only right place is the bed. Suggest the bed (centre of the mattress) and nothing else."] : []),
     "Only suggest places that are clearly visible, have room for the item at its real size, and are not blocked by furniture or people.",
-    "For each place give: x and y = the centre of where the item would sit, as a percentage of the image width (from the left) and height (from the top), 0–100;",
+    "For each place give: point = [y, x], the exact centre of where the item's base would sit (or the centre of the wall area for wall items), normalised to 0–1000 (y from the top edge, x from the left edge). Be precise: the point must be ON that surface in this photo;",
     'label = a short English name for the place ("On the side table", "Wall above the sofa", "Floor in front of the sofa"); label_ar = the same in simple Modern Standard Arabic; surface = what it sits on.',
   ].join("\n");
 }
@@ -77,8 +76,10 @@ export function cleanSpots(raw: unknown): Spot[] {
   for (const s of list) {
     if (!s || typeof s !== "object") continue;
     const o = s as Record<string, unknown>;
-    const x = Number(o.x);
-    const y = Number(o.y);
+    // Gemini's native point format: [y, x] on 0–1000. (Plain x/y in %, as from the mock, also accepted.)
+    const pt = Array.isArray(o.point) && o.point.length === 2 ? (o.point as unknown[]).map(Number) : null;
+    const x = pt ? pt[1]! / 10 : Number(o.x);
+    const y = pt ? pt[0]! / 10 : Number(o.y);
     if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) continue;
     if (out.some((p) => Math.hypot(p.x - x, p.y - y) < 8)) continue; // the same place twice
     const label = String(o.label ?? "").trim().slice(0, 60);

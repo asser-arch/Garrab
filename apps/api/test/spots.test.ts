@@ -74,12 +74,15 @@ describe("spot picker", () => {
   it("the room prompt places the item at the chosen spot and never draws the marker", () => {
     const p = roomPrompt({ product: { ...base, title: "Vase", size: null }, photo: new Uint8Array(), photoType: "image/jpeg", oneTimeUserId: "u", spot: { x: 30, y: 58, label: "On the side table", marked: { bytes: new Uint8Array(), type: "image/jpeg" } } });
     expect(p).toContain("Image 2 is the same room with a red ring");
-    expect(p).toContain("about 30% from the left and 58% from the top");
+    expect(p).toContain("30% from the left edge, 58% from the top edge");
     expect(p).toContain("On the side table");
-    expect(p).toContain("Never draw the red ring");
+    expect(p).toContain("never draw them");
     const auto = roomPrompt({ product: { ...base, title: "Vase", size: null }, photo: new Uint8Array(), photoType: "image/jpeg", oneTimeUserId: "u" });
     expect(auto).toContain("where it would naturally go");
     expect(auto).not.toContain("red ring");
+    // Lighting is always matched to the room, with or without a chosen spot.
+    for (const x of [p, auto]) expect(x).toContain("Relight the item completely");
+    expect(p).toContain("the middle, left of centre of the photo");
   });
 
   it("cleans the model's answer and keeps bedding on the bed", () => {
@@ -91,6 +94,7 @@ describe("spot picker", () => {
       { x: 10, y: 80, label: "Floor", label_ar: "", surface: "floor" },
       { x: 90, y: 80, label: "Fourth", label_ar: "", surface: "floor" },
     ]);
+    expect(cleanSpots([{ point: [585, 302], label: "Side table", label_ar: "طاولة", surface: "table" }])[0]).toMatchObject({ x: 30.2, y: 58.5 });
     expect(out.map((s) => s.label)).toEqual(["Table", "Wall", "Floor"]);
     expect(out[1]!.surface).toBe("other");
     expect(out[1]!.labelAr).toBe("Wall");

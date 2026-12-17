@@ -712,7 +712,7 @@ function spotScreen(st: State): void {
 async function markedRoom(photo: Blob, x: number, y: number): Promise<Blob | null> {
   try {
     const bmp = await createImageBitmap(photo);
-    const scale = Math.min(1, 768 / Math.max(bmp.width, bmp.height));
+    const scale = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
     const w = Math.round(bmp.width * scale);
     const hh = Math.round(bmp.height * scale);
     const c = document.createElement("canvas");
@@ -728,6 +728,11 @@ async function markedRoom(photo: Blob, x: number, y: number): Promise<Blob | nul
     g.beginPath();
     g.arc((x / 100) * w, (y / 100) * hh, r, 0, Math.PI * 2);
     g.stroke();
+    // A dot at the exact centre: where the item goes.
+    g.fillStyle = "#FF1E1E";
+    g.beginPath();
+    g.arc((x / 100) * w, (y / 100) * hh, Math.max(3, Math.round(r / 4)), 0, Math.PI * 2);
+    g.fill();
     const out = await new Promise<Blob | null>((res) => c.toBlob(res, "image/jpeg", 0.8));
     c.width = 0;
     c.height = 0;

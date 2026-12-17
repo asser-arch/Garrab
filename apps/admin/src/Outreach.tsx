@@ -194,7 +194,7 @@ async function markSpot(src: string, x: number, y: number): Promise<Blob | null>
     const img = new Image();
     img.src = src;
     await img.decode();
-    const scale = Math.min(1, 768 / Math.max(img.naturalWidth, img.naturalHeight));
+    const scale = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
     const w = Math.round(img.naturalWidth * scale);
     const h = Math.round(img.naturalHeight * scale);
     const c = document.createElement("canvas");
@@ -209,6 +209,11 @@ async function markSpot(src: string, x: number, y: number): Promise<Blob | null>
     g.beginPath();
     g.arc((x / 100) * w, (y / 100) * h, r, 0, Math.PI * 2);
     g.stroke();
+    // A dot at the exact centre: where the item goes.
+    g.fillStyle = "#FF1E1E";
+    g.beginPath();
+    g.arc((x / 100) * w, (y / 100) * h, Math.max(3, Math.round(r / 4)), 0, Math.PI * 2);
+    g.fill();
     return await new Promise<Blob | null>((res) => c.toBlob(res, "image/jpeg", 0.8));
   } catch {
     return null; // e.g. an iPhone (HEIC) photo the browser can't draw: the position is still sent

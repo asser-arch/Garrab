@@ -82,26 +82,47 @@ export function tryOnPrompt(req: TryOnRequest): string {
   ].join("\n");
 }
 
+/** Where a spot is, in words (image models follow "lower left" better than percentages). */
+export function spotWords(x: number, y: number): string {
+  const h = x < 20 ? "far left" : x < 40 ? "left of centre" : x <= 60 ? "centre" : x <= 80 ? "right of centre" : "far right";
+  const v = y < 20 ? "top" : y < 40 ? "upper part" : y <= 60 ? "middle" : y <= 80 ? "lower part" : "bottom";
+  return h === "centre" && v === "middle" ? "the centre of the photo" : `the ${v}, ${h} of the photo`;
+}
+
+/** Make the placed item look photographed in this room: light, shadows, perspective and camera. */
+export const ROOM_LIGHT_HINT = [
+  "Lighting is the most important part of realism. Relight the item completely for the exact place it now stands:",
+  "- Find the room's light sources (windows, lamps, ceiling lights) and their direction. Light the item from the same direction, with the same brightness and the same colour temperature (warm or cool) as the furniture and walls right next to it.",
+  "- If that place is darker, shaded or in a corner, the item must be just as dark there; if sunlight falls on it, it gets the same highlights.",
+  "- Remove all studio lighting from the product photos: no bright white edges, no studio reflections, no glow, no cut-out outline.",
+  "- Give it a soft contact shadow where it touches the surface, plus a cast shadow pointing away from the main light, matching the softness of the other shadows in the room.",
+  "- Shiny materials (glass, metal, ceramic glaze, mirrors) reflect the surrounding room, not a studio.",
+  "- Match the room photo's perspective, camera height and lens: the item sits on the same vanishing lines as the furniture around it, and anything in front of it hides it naturally.",
+  "- Match the photo's sharpness, grain, focus and colour tone, so the item looks taken with the same camera at the same moment.",
+].join("\n");
+
 /** Room preview (home décor brands): the product placed in the shopper's own room. */
 export function roomPrompt(req: TryOnRequest): string {
   const p = req.product;
   const spot = req.spot ?? null;
   return [
     spot?.marked
-      ? "Image 1 is a photo of a real room. Image 2 is the same room with a red ring marking where the shopper wants the item. The following images are product photos of one home décor item:"
+      ? "Image 1 is a photo of a real room. Image 2 is the same room with a red ring and a red dot at its centre, marking exactly where the shopper wants the item. The following images are product photos of one home décor item:"
       : "Image 1 is a photo of a real room. The following images are product photos of one home décor item:",
     `"${p.title}". ${p.description}`.slice(0, 900),
     ...(spot
       ? [
-          `Create one photorealistic image of the SAME room (image 1) with this item placed at the spot the shopper chose: ${spot.marked ? "where the red ring is in image 2, " : ""}about ${Math.round(spot.x)}% from the left and ${Math.round(spot.y)}% from the top of the photo${spot.label ? ` (${spot.label})` : ""}.`,
-          "Make it sit naturally on the nearest suitable surface at that spot (floor, wall, table, shelf, sofa or bed); if that exact point can't hold the item, use the closest place that can.",
-          ...(spot.marked ? ["Never draw the red ring or any marker in the result."] : []),
+          `Create one photorealistic image of the SAME room (image 1) with this item placed exactly at the spot the shopper chose${spot.label ? `: ${spot.label}` : ""}.`,
+          `The spot is in ${spotWords(spot.x, spot.y)} (${Math.round(spot.x)}% from the left edge, ${Math.round(spot.y)}% from the top edge)${spot.marked ? ", the centre of the red ring in image 2" : ""}. Centre the item on that point.`,
+          "Place it there and nowhere else. It must rest on the real surface at that point (floor, wall, table, shelf, sofa or bed). Only if that exact point physically can't hold it, move it the smallest distance needed to the nearest surface that can.",
+          ...(spot.marked ? ["The red ring and dot are only a guide: never draw them, or any marker, in the result."] : []),
         ]
       : [
           "Create one photorealistic image of the SAME room with this item placed where it would naturally go",
           "(a rug on the floor, a cushion on a sofa or bed, bedding on the bed, a lamp on a table or the floor, art or a mirror on a wall).",
         ]),
     "Keep the room's layout, walls, furniture, light and camera angle unchanged. Keep the item's real colour, pattern, material and a believable size for the room.",
+    ROOM_LIGHT_HINT,
     ...(isBedding(p.title, p.description) ? [BEDDING_HINT] : []),
     ...(p.size ? [scaleHint(p.size)] : []),
     "The product photos may have a shop logo or watermark printed on them: ignore it, it is not part of the item.",
