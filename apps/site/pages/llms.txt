@@ -23,7 +23,7 @@ Company: Garrab is powered by Infinisync by Arotech (https://www.theinfinisync.c
 - Try-on link and brand page for Instagram bios, stories and WhatsApp.
 - The brand's logo and colours on every try-on page.
 - Brand approves every product before shoppers can try it.
-- AI size finder in Arabic and English (Growth plan).
+- Size advisor in Arabic and English: the shopper's size from the brand's own size chart, with how it fits at bust, waist and hips (an AI estimate when there is no chart). Starter and Growth.
 - Results for the brand: shoppers, views, try-ons, previews, Buy taps, per product and per period.
 - Arabic (right to left) and English shopper pages.
 - Privacy: the shopper's photo is used only to create the preview, is not stored by Garrab, and location data is removed before upload.
@@ -31,8 +31,8 @@ Company: Garrab is powered by Infinisync by Arotech (https://www.theinfinisync.c
 
 ## Pricing (in Egyptian pounds for brands in Egypt; brands elsewhere: contact us for pricing in their currency)
 - Free pilot: 14 days, 300 previews, all products, no card, no setup fee.
-- Starter: 5,000 EGP per month, 250 previews.
-- Growth: 8,500 EGP per month, 600 previews and the size finder.
+- Starter: 5,000 EGP per month, 250 previews and the size advisor.
+- Growth: 8,500 EGP per month, 600 previews and the size advisor.
 - Extra previews: 800 EGP per 100.
 - One-off setup fee of 1,500 EGP only when continuing on a paid plan (waived for founding brands).
 {{OFFER_LLMS}}

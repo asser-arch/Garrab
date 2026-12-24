@@ -1,9 +1,13 @@
 /**
- * POST /v1/size  JSON: { ctx, product, lang, input }  → { size, alternative, confidence, reasons }
- * Growth plan (a pilot counts as its target plan), clothing with at least two sizes.
+ * POST /v1/size  JSON: { ctx, product, lang, input }
+ *  - With the brand's size chart: plain maths (no AI) →
+ *      { source: "chart", size, alternative, match, sizes: [{ size, match, areas }], you, limit }
+ *  - Without one: an AI estimate from the shopper's usual size → { source: "ai"|"rules", size, alternative, confidence, reasons }
+ * Starter and Growth (a pilot counts as its target plan), clothing with at least two sizes.
  * The shopper's answers live only in this request: never stored, never logged.
  */
 import { SizeInput } from "@garrab/shared";
+import { fitSizes, SizeAdvisorInput } from "@garrab/shared/fit";
 import { PLANS } from "@garrab/shared/plans";
 import { langFromPage } from "@garrab/shared/strings";
 import { Hono } from "hono";
@@ -14,7 +18,8 @@ import { accountFresh, domainAllowed, getSetting, isServing, servableProduct } f
 import { log } from "../lib/log.js";
 import { bumpCounter, checkCaps, recordUsage } from "../lib/metering.js";
 import { appFetch } from "../lib/products.js";
-import { adviseSize, GeminiSizer, MockSizer, sizeFinderFits, type Sizer } from "../providers/size.js";
+import { chartFor, chartForSizes } from "../lib/sizechart.js";
+import { adviseSize, GeminiSizer, MockSizer, sizeFinderFits, type SizeQuestion, type Sizer } from "../providers/size.js";
 
 export function sizer(env: Env): Sizer {
   if (env.AI_MOCK === "true" && env.ENVIRONMENT !== "prod") return new MockSizer();
@@ -28,7 +33,20 @@ export function featurePlan(a: { plan_id: string; target_plan_id: string | null 
   return (a.plan_id === "pilot" ? (a.target_plan_id ?? "starter") : a.plan_id) as keyof typeof PLANS;
 }
 
-const Body = z.object({ ctx: z.string().max(2000), product: z.string().regex(/^[A-Za-z0-9]{1,40}$/), lang: z.string().max(10).optional(), input: SizeInput });
+const Body = z.object({
+  ctx: z.string().max(2000),
+  product: z.string().regex(/^[A-Za-z0-9]{1,40}$/),
+  lang: z.string().max(10).optional(),
+  input: z.union([SizeAdvisorInput, SizeInput]),
+});
+
+/** The new answers, in the words the AI estimate understands (used only when there is no size chart). */
+function asQuestion(i: SizeAdvisorInput): SizeQuestion | null {
+  if (!i.usualSize) return null;
+  const { bust, stomach, hips } = i.shape;
+  const bodyType = bust < 0 && stomach < 0 && hips < 0 ? "slim" : hips > 0 || stomach > 0 ? "curvy" : bust > 0 ? "broad" : "average";
+  return { heightCm: i.heightCm, weightKg: i.weightKg, usualSize: i.usualSize, bodyType, prefer: i.prefer === "close" ? "fitted" : i.prefer === "relaxed" ? "loose" : "regular" };
+}
 
 export const size = new Hono<{ Bindings: Env }>();
 
@@ -57,10 +75,26 @@ size.post("/size", async (c) => {
   if (!sizeFinderFits(p.kind, sizes)) return c.json({ error: "not_supported" }, 422);
   if ((await checkCaps(c.env, account)) !== "ok") return c.json({ error: "unavailable" }, 503);
 
+  const input = body.data.input;
+  if ("v" in input) {
+    // The brand's size chart: the answer is maths, no AI call.
+    const chart = await chartFor(c.env, account.id, p.id);
+    if (chart) {
+      const fit = fitSizes(chartForSizes(chart, sizes), input);
+      await recordUsage(c.env, account.id, "size", "chart", true, 0, null);
+      await bumpCounter(c.env, account.id, "size_completed");
+      await bumpCounter(c.env, account.id, `size_completed@${p.id}`);
+      log("size_ok", { route: "size", account: account.id, kind: "chart" });
+      return c.json({ source: "chart", ...fit });
+    }
+  }
+  const q = "v" in input ? asQuestion(input) : input;
+  if (!q) return c.json({ error: "usual_size_needed" }, 422);
+
   const s = sizer(c.env);
   const { answer, costMicroUsd } = await adviseSize(
     s,
-    body.data.input,
+    q,
     { title: p.title, description: p.description ?? "", sizes, imageUrl: (JSON.parse(p.images_json) as string[])[0] ?? null },
     langFromPage(body.data.lang),
   );
@@ -68,5 +102,5 @@ size.post("/size", async (c) => {
   await bumpCounter(c.env, account.id, "size_completed");
   await bumpCounter(c.env, account.id, `size_completed@${p.id}`);
   log("size_ok", { route: "size", account: account.id, kind: answer.source });
-  return c.json({ size: answer.size, alternative: answer.alternative, confidence: answer.confidence, reasons: answer.reasons });
+  return c.json({ source: answer.source, size: answer.size, alternative: answer.alternative, confidence: answer.confidence, reasons: answer.reasons });
 });

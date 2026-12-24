@@ -22,7 +22,7 @@ export interface Plan {
   readonly includedPreviews: number;
   /** Maximum products that can be live at once. null = no limit (a per-brand limit can still be set in the admin). */
   readonly maxProducts: number | null;
-  /** AI size finder (English only). */
+  /** Size advisor (size chart maths, or an AI estimate without a chart). */
   readonly sizeFinder: boolean;
   /** Can buy extra preview packs. */
   readonly extraPacks: boolean;
@@ -45,7 +45,7 @@ export const PLANS: Readonly<Record<PlanId, Plan>> = {
     includedPreviews: 250,
     // Asser, 14 Nov: no product limit on paid plans; previews are the limit.
     maxProducts: null,
-    sizeFinder: false,
+    sizeFinder: true, // Asser, 24 Dec 2026: the size advisor is in Starter and Growth
     extraPacks: true,
   },
   growth: {

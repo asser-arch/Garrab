@@ -3,6 +3,7 @@ import { BulkAdd, prepareProductPhoto } from "@garrab/ui/BulkAdd";
 import { api, atOrAfter, type Me, type Product } from "../api.js";
 import { ProductName } from "../Rename.js";
 import { ProductSize } from "../Size.js";
+import { MainSizeChart, ProductChart } from "../SizeChart.js";
 
 export function Products({
   me,
@@ -212,8 +213,9 @@ export function Products({
                 onChange={(e) => setForm({ ...form, sizes: e.target.value })}
               />
               <p className="small muted" style={{ margin: "4px 0 0" }}>
-                On the Growth plan, shoppers can ask Garrab to suggest their
-                size for clothing that comes in two or more sizes.
+                For clothing in two or more sizes, shoppers can tap "Find my
+                size". Add your size chart below so the answer uses your
+                measurements.
               </p>
             </>
           )}
@@ -259,6 +261,7 @@ export function Products({
           }}
         />
       </div>
+      {me.account.category !== "home" && <MainSizeChart />}
       {list.length > 0 && (
         <div className="card">
           <div className="row" style={{ justifyContent: "space-between" }}>
@@ -323,6 +326,7 @@ export function Products({
                   <ProductName id={p.id} title={p.title} as="span" onSaved={load} />
                 </div>
                 {me.account.category === "home" && <ProductSize id={p.id} size={p.size} byBrand={p.sizeByBrand} onSaved={load} />}
+                {me.account.category !== "home" && p.kind === "clothing" && p.sizes.length >= 2 && <ProductChart id={p.id} chart={p.chart} from={p.chartFrom} onSaved={load} />}
                 <button
                   type="button"
                   className="linkish small"

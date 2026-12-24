@@ -32,8 +32,12 @@ interface State {
   lang: Lang;
   t: S;
   privacyClaim: boolean;
-  /** Growth plan and a clothing product with sizes: offer "Find my size". */
+  /** Starter or Growth and a clothing product with sizes: offer "Find my size". */
   sizeFinder: boolean;
+  /** The product's sizes and the brand's size chart, for the size advisor. */
+  size?: SizeInfo | null;
+  /** The last size answer in this window (cleared when the shopper forgets their answers). */
+  sizeAnswer?: SizeAnswer | null;
   hosted?: { slug: string; brand: string; title: string; image: string | null; buyUrl: string | null };
   /** The product's photo in the widget (website) flow, for the waiting screen. */
   productImage?: string | null;
@@ -434,90 +438,324 @@ function close(st: State): void {
 }
 
 // ---------------------------------------------------------------------------
-// Size finder (Growth plan): a few answers → one suggested size. The answers are sent once and kept nowhere.
+// Size advisor (Starter and Growth). With the brand's size chart the answer is plain maths on our server
+// (no AI); without one, an estimate from the shopper's usual size. Answers are sent once and kept nowhere
+// on our side; on this device only if the shopper ticks "Remember".
+
+type Gender = "women" | "men";
+type Prefer = "close" | "designed" | "relaxed";
+type Area = "bust" | "waist" | "hips";
+interface SizeAnswers {
+  gender: Gender;
+  heightCm: number;
+  weightKg: number;
+  shape: { bust: number; stomach: number; hips: number };
+  prefer: Prefer;
+  usualSize?: string | undefined;
+  remember: boolean;
+}
+type Range = [number, number];
+interface ChartRow {
+  size: string;
+  bust?: Range;
+  waist?: Range;
+  hips?: Range;
+  length?: Range;
+}
+interface SizeInfo {
+  sizes: string[];
+  chart: { measure: "body" | "garment"; rows: ChartRow[] } | null;
+  gender: Gender | null;
+}
+interface SizeFitRow {
+  size: string;
+  match: number;
+  areas: { area: Area; status: "snug" | "ideal" | "roomy"; pos: number }[];
+}
+type SizeAnswer =
+  | { source: "chart"; size: string; alternative: string | null; match: number; sizes: SizeFitRow[]; you: number; limit: "small" | "large" | null }
+  | { source: "ai" | "rules"; size: string; alternative: string | null; confidence: "medium" | "low"; reasons: string[] };
+
+const SIZE_KEY = "garrab-size-v2";
+const fill = (tpl: string, v: Record<string, string | number>): string => tpl.replace(/\{(\w+)\}/g, (_, k: string) => String(v[k] ?? ""));
+const clampN = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n));
+
+function savedAnswers(): SizeAnswers | null {
+  try {
+    const j = JSON.parse(localStorage.getItem(SIZE_KEY) ?? "null") as SizeAnswers | null;
+    if (!j || (j.gender !== "women" && j.gender !== "men") || !(j.heightCm >= 120 && j.heightCm <= 220) || !(j.weightKg >= 30 && j.weightKg <= 250)) return null;
+    const sh = (n: unknown): number => (n === -1 || n === 1 ? n : 0);
+    const prefer: Prefer = j.prefer === "close" || j.prefer === "relaxed" ? j.prefer : "designed";
+    return { gender: j.gender, heightCm: Math.round(j.heightCm), weightKg: Math.round(j.weightKg), shape: { bust: sh(j.shape?.bust), stomach: sh(j.shape?.stomach), hips: sh(j.shape?.hips) }, prefer, usualSize: typeof j.usualSize === "string" ? j.usualSize.slice(0, 10) : undefined, remember: true };
+  } catch {
+    return null;
+  }
+}
+
+function keepAnswers(a: SizeAnswers): void {
+  try {
+    if (a.remember) localStorage.setItem(SIZE_KEY, JSON.stringify(a));
+    else localStorage.removeItem(SIZE_KEY);
+  } catch {
+    /* storage blocked: nothing kept */
+  }
+}
+
+function forgetAnswers(): void {
+  try {
+    localStorage.removeItem(SIZE_KEY);
+  } catch {
+    /* nothing to forget */
+  }
+}
+
+function defaultAnswers(st: State): SizeAnswers {
+  const g = st.size?.gender ?? "women";
+  return { gender: g, heightCm: g === "men" ? 175 : 162, weightKg: g === "men" ? 75 : 62, shape: { bust: 0, stomach: 0, hips: 0 }, prefer: "designed", remember: true };
+}
 
 function sizeButton(st: State): HTMLElement {
   const b = h("button", { type: "button", class: "btn ghost" }, st.t.buttonSize);
-  b.addEventListener("click", () => sizeScreen(st));
+  const a = savedAnswers();
+  b.addEventListener("click", () => {
+    if (st.sizeAnswer && a) sizeResult(st, st.sizeAnswer, a);
+    else sizeStep(st, 1, a ?? defaultAnswers(st));
+  });
+  // Answers saved on this device and a size chart: show their size straight away (maths only, no AI call).
+  if (a && st.size?.chart) {
+    const label = (r: SizeAnswer): void => {
+      if (r.source === "chart") b.textContent = fill(st.t.sizeQuick, { size: r.size, n: r.match });
+    };
+    if (st.sizeAnswer) label(st.sizeAnswer);
+    else
+      void askSize(st, a).then((r) => {
+        if (!r) return;
+        st.sizeAnswer = r;
+        label(r);
+      });
+  }
   return b;
 }
 
-function field(id: string, label: string, control: HTMLElement): HTMLElement {
-  control.id = id;
-  return h("div", { class: "field" }, h("label", { for: id }, label), control);
+/** "Find my size | Size chart" switch, when the brand has a chart. */
+function sizeTabs(st: State, on: "find" | "chart", a: SizeAnswers): HTMLElement | null {
+  if (!st.size?.chart) return null;
+  const tab = (id: "find" | "chart", label: string): HTMLElement => {
+    const b = h("button", { type: "button", class: `seg-btn${on === id ? " on" : ""}`, "aria-pressed": on === id ? "true" : "false" }, label);
+    b.addEventListener("click", () => {
+      if (id === on) return;
+      if (id === "chart") sizeChartScreen(st, a);
+      else if (st.sizeAnswer) sizeResult(st, st.sizeAnswer, a);
+      else sizeStep(st, 1, a);
+    });
+    return b;
+  };
+  return h("div", { class: "seg" }, tab("find", st.t.buttonSize), tab("chart", st.t.sizeTabChart));
 }
 
-function select(name: string, options: [string, string][], selected: string): HTMLSelectElement {
-  const s = h("select", { name });
-  for (const [v, label] of options) {
-    const o = h("option", { value: v }, label);
-    if (v === selected) o.selected = true;
-    s.append(o);
+const SVG = "http://www.w3.org/2000/svg";
+function svg(tag: string, attrs: Record<string, string>): SVGElement {
+  const el = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+}
+
+/** A simple outline that grows with height and weight. Decorative. */
+function figure(a: SizeAnswers): SVGElement {
+  const bmi = a.weightKg / (a.heightCm / 100) ** 2;
+  const w = clampN((bmi - 16) / 22, 0, 1);
+  const tall = clampN((a.heightCm - 140) / 70, 0, 1);
+  const top = 200 - (150 + 46 * tall);
+  const y = (f: number): number => top + (200 - top) * f;
+  const sh = 15 + 10 * w + (a.gender === "men" ? 4 : 0);
+  const wa = 9 + 12 * w + 3 * a.shape.stomach;
+  const hi = 13 + 11 * w + (a.gender === "men" ? -1 : 3) + 3 * a.shape.hips;
+  const bu = sh - 2 + 3 * a.shape.bust;
+  const d = [
+    `M ${50 - sh} ${y(0.19)}`,
+    `L ${50 - bu} ${y(0.3)}`,
+    `L ${50 - wa} ${y(0.44)}`,
+    `L ${50 - hi} ${y(0.55)}`,
+    `L ${50 - hi + 3} ${y(1)}`,
+    `L 49 ${y(1)}`,
+    `L 50 ${y(0.6)}`,
+    `L 51 ${y(1)}`,
+    `L ${50 + hi - 3} ${y(1)}`,
+    `L ${50 + hi} ${y(0.55)}`,
+    `L ${50 + wa} ${y(0.44)}`,
+    `L ${50 + bu} ${y(0.3)}`,
+    `L ${50 + sh} ${y(0.19)}`,
+    "Z",
+  ].join(" ");
+  const g = svg("svg", { viewBox: "0 0 100 200", class: "figure", "aria-hidden": "true", focusable: "false" });
+  g.append(svg("circle", { cx: "50", cy: String(y(0.08)), r: String(7 + 2 * tall) }), svg("path", { d }));
+  return g;
+}
+
+/** A small torso for the shape choices: one area narrower, average or wider. */
+function shapeIcon(area: "bust" | "stomach" | "hips", v: number): SVGElement {
+  const sh = 12 + (area === "bust" ? 3 * v : 0);
+  const wa = 8 + (area === "stomach" ? 4 * v : 0);
+  const hi = 11 + (area === "hips" ? 3 * v : 0);
+  const d = `M ${20 - sh} 6 L ${20 - wa} 20 L ${20 - hi} 32 L ${20 + hi} 32 L ${20 + wa} 20 L ${20 + sh} 6 Z`;
+  const g = svg("svg", { viewBox: "0 0 40 38", class: "shape-icon", "aria-hidden": "true", focusable: "false" });
+  g.append(svg("path", { d }));
+  return g;
+}
+
+/** Real radio buttons, drawn as cards (keyboard arrows and screen readers work as usual). */
+function choice<T extends string | number>(name: string, legend: string, options: { value: T; label: string; hint?: string; icon?: SVGElement }[], value: T, onPick: (v: T) => void, cls = "opts"): HTMLElement {
+  const fs = h("fieldset", { class: cls }, h("legend", {}, legend));
+  for (const o of options) {
+    const input = h("input", { type: "radio", name, value: String(o.value), class: "sr-only" });
+    input.checked = o.value === value;
+    input.addEventListener("change", () => input.checked && onPick(o.value));
+    const body = h("span", { class: "opt-body" });
+    if (o.icon) body.append(o.icon);
+    body.append(h("span", { class: "opt-label" }, o.label));
+    if (o.hint) body.append(h("span", { class: "opt-hint" }, o.hint));
+    fs.append(h("label", { class: "opt" }, input, body));
   }
-  return s;
+  return fs;
 }
 
-function sizeScreen(st: State, error?: string, keep?: Record<string, string>): void {
+function slider(id: string, label: string, unit: string, min: number, max: number, value: number, t: S, onChange: (v: number) => void): HTMLElement {
+  const out = h("output", { for: id, class: "slider-value" }, `${value} ${unit}`);
+  const input = h("input", { type: "range", id, min: String(min), max: String(max), step: "1", value: String(value) });
+  const set = (v: number): void => {
+    const n = clampN(Math.round(v), min, max);
+    input.value = String(n);
+    input.setAttribute("aria-valuetext", `${n} ${unit}`);
+    out.textContent = `${n} ${unit}`;
+    onChange(n);
+  };
+  input.setAttribute("aria-valuetext", `${value} ${unit}`);
+  input.addEventListener("input", () => set(Number(input.value)));
+  const step = (d: number, word: string, sign: string): HTMLElement => {
+    const b = h("button", { type: "button", class: "step-btn", "aria-label": `${label}: ${word}` }, sign);
+    b.addEventListener("click", () => set(Number(input.value) + d));
+    return b;
+  };
+  return h(
+    "div",
+    { class: "slider" },
+    h("div", { class: "slider-head" }, h("label", { for: id }, label), out),
+    h("div", { class: "slider-row" }, step(-1, t.sizeLess, "−"), input, step(1, t.sizeMore, "+")),
+  );
+}
+
+function sizeStep(st: State, step: 1 | 2 | 3, a: SizeAnswers, error?: string): void {
   const t = st.t;
-  const v = keep ?? {};
-  const height = h("input", { name: "height", type: "number", inputmode: "numeric", min: "120", max: "220", required: "", autocomplete: "off", value: v.height ?? "" });
-  const weight = h("input", { name: "weight", type: "number", inputmode: "numeric", min: "30", max: "250", autocomplete: "off", value: v.weight ?? "" });
-  const usual = h("input", { name: "usual", type: "text", maxlength: "10", required: "", autocomplete: "off", autocapitalize: "characters", placeholder: "S, M, L, 38…", value: v.usual ?? "" });
-  const body = select(
-    "body",
-    [
-      ["average", t.bodyAverage],
-      ["slim", t.bodySlim],
-      ["athletic", t.bodyAthletic],
-      ["curvy", t.bodyCurvy],
-      ["broad", t.bodyBroad],
-      ["prefer_not_to_say", t.bodySkip],
-    ],
-    v.body ?? "average",
-  );
-  const prefer = select(
-    "prefer",
-    [
-      ["regular", t.preferRegular],
-      ["fitted", t.preferFitted],
-      ["loose", t.preferLoose],
-    ],
-    v.prefer ?? "regular",
-  );
-  const form = h(
-    "form",
-    { class: "sizeform", novalidate: "" },
-    field("sz-h", t.sizeHeight, height),
-    field("sz-w", t.sizeWeight, weight),
-    field("sz-u", t.sizeUsual, usual),
-    field("sz-b", t.sizeBody, body),
-    field("sz-p", t.sizePrefer, prefer),
-    h("button", { type: "submit", class: "btn primary" }, t.sizeSubmit),
-  );
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    if (!form.checkValidity()) {
-      form.reportValidity();
-      return;
-    }
-    const answers = { height: height.value, weight: weight.value, usual: usual.value, body: body.value, prefer: prefer.value };
-    void askSize(st, answers);
-  });
   const back = h("button", { type: "button", class: "btn ghost" }, t.sizeBack);
-  back.addEventListener("click", () => startScreen(st));
+  back.addEventListener("click", () => (step === 1 ? startScreen(st) : sizeStep(st, (step - 1) as 1 | 2, a)));
+  const next = h("button", { type: "button", class: "btn primary" }, step === 3 ? t.sizeSee : t.sizeContinue);
+  const head = [
+    sizeTabs(st, "find", a),
+    h("p", { class: "brand" }, fill(t.sizeStep, { n: step, total: 3 })),
+  ];
+  if (step === 1) {
+    let fig = figure(a);
+    const redraw = (): void => {
+      const f = figure(a);
+      fig.replaceWith(f);
+      fig = f;
+    };
+    const gender = choice<Gender>("sz-gender", t.sizeStep1Title, [{ value: "women", label: t.sizeWomen }, { value: "men", label: t.sizeMen }], a.gender, (v) => {
+      a.gender = v;
+      redraw();
+    }, "opts seg-opts");
+    next.addEventListener("click", () => sizeStep(st, 2, a));
+    show(
+      ...head,
+      h("h1", { tabindex: "-1", class: "title" }, t.sizeStep1Title),
+      h("p", { class: "small muted" }, t.sizeStep1Intro),
+      gender,
+      h(
+        "div",
+        { class: "measure" },
+        fig,
+        h(
+          "div",
+          { class: "measure-controls" },
+          slider("sz-h", t.sizeHeightLabel, t.sizeCm, 140, 210, a.heightCm, t, (v) => {
+            a.heightCm = v;
+            redraw();
+          }),
+          slider("sz-w", t.sizeWeightLabel, t.sizeKg, 35, 180, a.weightKg, t, (v) => {
+            a.weightKg = v;
+            redraw();
+          }),
+        ),
+      ),
+      next,
+      back,
+    );
+    gender.querySelector("legend")?.classList.add("sr-only");
+    return;
+  }
+  if (step === 2) {
+    const row = (area: "bust" | "stomach" | "hips", legend: string, words: [string, string, string]): HTMLElement =>
+      choice<number>(`sz-${area}`, legend, [-1, 0, 1].map((v, i) => ({ value: v, label: words[i]!, icon: shapeIcon(area, v) })), a.shape[area], (v) => (a.shape[area] = v), "opts shape-opts");
+    next.addEventListener("click", () => sizeStep(st, 3, a));
+    show(
+      ...head,
+      h("h1", { tabindex: "-1", class: "title" }, t.sizeStep2Title),
+      h("p", { class: "small muted" }, t.sizeStep2Intro),
+      row("bust", a.gender === "men" ? t.sizeChest : t.sizeBust, [t.shapeSlimmer, t.shapeAverage, t.shapeBroader]),
+      row("stomach", t.sizeStomach, [t.shapeFlatter, t.shapeAverage, t.shapeRounder]),
+      row("hips", t.sizeHips, [t.shapeSlimmer, t.shapeAverage, t.shapeFuller]),
+      next,
+      back,
+    );
+    return;
+  }
+  // Step 3: how they like it to fit (+ their usual size when the brand has no chart).
+  const noChart = !st.size?.chart;
+  const sizes = st.size?.sizes ?? [];
+  if (noChart && a.usualSize && !sizes.some((x) => x.toUpperCase() === a.usualSize!.toUpperCase())) a.usualSize = undefined;
+  const remember = h("input", { type: "checkbox", id: "sz-remember" });
+  remember.checked = a.remember;
+  next.addEventListener("click", () => {
+    a.remember = remember.checked;
+    if (noChart && !a.usualSize) return sizeStep(st, 3, a, t.sizeUsualPick);
+    keepAnswers(a);
+    void (async () => {
+      show(h("div", { class: "progress", "aria-busy": "true" }, h("div", { class: "spinner", "aria-hidden": "true" }), h("h1", { tabindex: "-1" }, t.sizeSee)));
+      const r = await askSize(st, a);
+      if (!r) return sizeStep(st, 3, a, t.sizeError);
+      st.sizeAnswer = r;
+      sizeResult(st, r, a);
+    })();
+  });
   show(
-    h("h1", { tabindex: "-1", class: "title" }, t.buttonSize),
-    h("p", { class: "small" }, t.sizeIntro),
+    ...head,
+    h("h1", { tabindex: "-1", class: "title" }, t.sizeStep3Title),
+    h("p", { class: "small muted" }, t.sizeStep3Intro),
     error ? h("p", { class: "error", role: "alert" }, error) : null,
-    form,
+    choice<Prefer>(
+      "sz-prefer",
+      t.sizeStep3Title,
+      [
+        { value: "close", label: t.fitClose, hint: t.fitCloseHint },
+        { value: "designed", label: t.fitDesigned, hint: t.fitDesignedHint },
+        { value: "relaxed", label: t.fitRelaxed, hint: t.fitRelaxedHint },
+      ],
+      a.prefer,
+      (v) => (a.prefer = v),
+      "opts fit-opts",
+    ),
+    noChart
+      ? choice<string>("sz-usual", t.sizeUsualPick, sizes.map((x) => ({ value: x, label: x })), a.usualSize ?? "", (v) => (a.usualSize = v), "opts chip-opts")
+      : null,
+    h("label", { class: "check", for: "sz-remember" }, remember, h("span", {}, t.sizeRemember)),
     h("p", { class: "small muted" }, t.sizeConsent),
+    next,
     back,
   );
+  root.querySelector(".fit-opts legend")?.classList.add("sr-only");
 }
 
-async function askSize(st: State, a: Record<string, string>): Promise<void> {
-  const t = st.t;
-  show(h("div", { class: "progress", "aria-busy": "true" }, h("div", { class: "spinner", "aria-hidden": "true" }), h("h1", { tabindex: "-1" }, t.sizeSubmit)));
+async function askSize(st: State, a: SizeAnswers): Promise<SizeAnswer | null> {
   try {
     const r = await fetch(`${cfg.api}/v1/size`, {
       method: "POST",
@@ -527,37 +765,123 @@ async function askSize(st: State, a: Record<string, string>): Promise<void> {
         ctx: st.ctx,
         product: st.productId,
         lang: st.lang,
-        input: {
-          heightCm: Math.round(Number(a.height)),
-          weightKg: a.weight ? Math.round(Number(a.weight)) : null,
-          usualSize: a.usual!.trim(),
-          bodyType: a.body,
-          prefer: a.prefer,
-        },
+        input: { v: 2, gender: a.gender, heightCm: a.heightCm, weightKg: a.weightKg, shape: a.shape, prefer: a.prefer, ...(a.usualSize ? { usualSize: a.usualSize } : {}) },
       }),
     });
-    if (!r.ok) return sizeScreen(st, t.sizeError, a);
-    const j = (await r.json()) as { size: string; alternative: string | null; confidence: "medium" | "low"; reasons: string[] };
-    sizeResult(st, j);
+    if (!r.ok) return null;
+    return (await r.json()) as SizeAnswer;
   } catch {
-    sizeScreen(st, t.sizeError, a);
+    return null;
   }
 }
 
-function sizeResult(st: State, r: { size: string; alternative: string | null; confidence: "medium" | "low"; reasons: string[] }): void {
+function sizeResult(st: State, r: SizeAnswer, a: SizeAnswers): void {
   const t = st.t;
-  const again = h("button", { type: "button", class: "btn primary", "data-autofocus": "" }, st.kind === "decor" ? t.buttonRoom : t.buttonTryOn);
-  again.addEventListener("click", () => startScreen(st));
+  const tryOn = h("button", { type: "button", class: "btn primary" }, st.kind === "decor" ? t.buttonRoom : t.buttonTryOn);
+  tryOn.addEventListener("click", () => startScreen(st));
+  const edit = h("button", { type: "button", class: "btn ghost" }, t.sizeEdit);
+  edit.addEventListener("click", () => sizeStep(st, 1, a));
+  const saved = savedAnswers() !== null;
+  const forget = saved ? h("button", { type: "button", class: "linkish small" }, t.sizeForget) : null;
+  forget?.addEventListener("click", () => {
+    forgetAnswers();
+    a.remember = false;
+    st.sizeAnswer = null;
+    forget.replaceWith(h("p", { class: "small muted", role: "status" }, t.sizeForgotten));
+  });
+
+  if (r.source !== "chart") {
+    show(
+      sizeTabs(st, "find", a),
+      h("p", { class: "brand" }, t.sizeLabel),
+      h("h1", { tabindex: "-1", class: "size-big" }, r.size),
+      r.alternative ? h("p", {}, `${t.sizeAlt} `, h("strong", {}, r.alternative)) : null,
+      h("ul", { class: "reasons" }, ...r.reasons.map((x) => h("li", {}, x))),
+      h("p", { class: "small muted" }, r.confidence === "low" ? `${t.sizeLow} ${t.sizeNote}` : t.sizeNote),
+      tryOn,
+      edit,
+      forget,
+      closeButton(st),
+    );
+    return;
+  }
+
+  const order = r.sizes.map((x) => x.size);
+  const areaName: Record<Area, string> = { bust: a.gender === "men" ? t.sizeChest : t.sizeBust, waist: t.sizeWaist, hips: t.sizeHips };
+  const statusName = { snug: t.fitSnug, ideal: t.fitIdeal, roomy: t.fitRoomy };
+  const ringSize = h("h1", { tabindex: "-1", class: "ring-size" }, r.size);
+  const ringMatch = h("p", { class: "ring-match" }, fill(t.sizeMatch, { n: r.match }));
+  const bars = h("div", { class: "fit-bars" });
+  const drawBars = (row: SizeFitRow): void => {
+    ringSize.textContent = row.size;
+    ringMatch.textContent = fill(t.sizeMatch, { n: row.match });
+    bars.replaceChildren(
+      ...row.areas.map((x) => {
+        const dot = h("span", { class: `fit-dot ${x.status}`, "aria-hidden": "true" });
+        dot.style.insetInlineStart = `${((x.pos + 1) / 2) * 100}%`;
+        return h(
+          "div",
+          { class: "fit-bar" },
+          h("span", { class: "fit-area" }, areaName[x.area]),
+          h("span", { class: "sr-only" }, `: ${statusName[x.status]}`),
+          h("span", { class: "fit-track", "aria-hidden": "true" }, h("span", {}, t.fitSnug), h("span", {}, t.fitIdeal), h("span", {}, t.fitRoomy), dot),
+        );
+      }),
+    );
+  };
+  const scale = choice<string>(
+    "sz-pick",
+    t.sizeTapToSee,
+    r.sizes.map((x) => ({ value: x.size, label: x.size })),
+    r.size,
+    (v) => drawBars(r.sizes.find((x) => x.size === v)!),
+    "opts chip-opts size-scale",
+  );
+  const you = h("span", { class: "you", "aria-hidden": "true" }, t.sizeYou);
+  you.style.insetInlineStart = `${order.length > 1 ? ((r.you + 0.5) / order.length) * 100 : 50}%`;
+  drawBars(r.sizes.find((x) => x.size === r.size)!);
+
+  const [lo, hi] = r.alternative ? (order.indexOf(r.alternative) < order.indexOf(r.size) ? [r.alternative, r.size] : [r.size, r.alternative]) : ["", ""];
+  const line = r.limit === "small" ? fill(t.sizeLimitSmall, { a: r.size }) : r.limit === "large" ? fill(t.sizeLimitLarge, { a: r.size }) : r.alternative ? fill(t.sizeBetween, { a: lo, b: hi }) : fill(t.sizeSolid, { a: r.size });
   show(
-    h("p", { class: "brand" }, t.sizeLabel),
-    h("h1", { tabindex: "-1", class: "size-big" }, r.size),
-    r.alternative ? h("p", {}, `${t.sizeAlt} `, h("strong", {}, r.alternative)) : null,
-    h("ul", { class: "reasons" }, ...r.reasons.map((x) => h("li", {}, x))),
-    h("p", { class: "small muted" }, r.confidence === "low" ? `${t.sizeLow} ${t.sizeNote}` : t.sizeNote),
-    again,
+    sizeTabs(st, "find", a),
+    h("p", { class: "brand" }, t.sizeYourSize),
+    h("div", { class: "ring" }, ringSize, ringMatch),
+    h("p", { class: "fit-line" }, line),
+    h("div", { class: "scale-wrap" }, scale, h("div", { class: "you-track" }, you)),
+    bars,
+    h("p", { class: "small muted" }, t.sizeFromChart),
+    tryOn,
+    edit,
+    forget,
     closeButton(st),
   );
-  // Counted on the server (once per answer); no client event, so nothing is counted twice.
+  announce(`${t.sizeYourSize}: ${r.size}. ${fill(t.sizeMatch, { n: r.match })}. ${line}`);
+}
+
+function sizeChartScreen(st: State, a: SizeAnswers): void {
+  const t = st.t;
+  const chart = st.size?.chart;
+  if (!chart) return sizeStep(st, 1, a);
+  const cols: (Area | "length")[] = (["bust", "waist", "hips", "length"] as const).filter((k) => chart.rows.some((r) => r[k]));
+  const name = { bust: a.gender === "men" ? t.sizeChest : t.sizeBust, waist: t.sizeWaist, hips: t.sizeHips, length: t.sizeLength };
+  const cell = (r?: Range): string => (!r ? "–" : r[0] === r[1] ? `${r[0]}` : `${r[0]}–${r[1]}`);
+  const table = h(
+    "table",
+    { class: "chart" },
+    h("thead", {}, h("tr", {}, h("th", { scope: "col" }, t.sizeColSize), ...cols.map((c) => h("th", { scope: "col" }, name[c])))),
+    h("tbody", {}, ...chart.rows.map((r) => h("tr", {}, h("th", { scope: "row" }, r.size), ...cols.map((c) => h("td", {}, cell(r[c])))))),
+  );
+  const back = h("button", { type: "button", class: "btn ghost" }, t.sizeBack);
+  back.addEventListener("click", () => (st.sizeAnswer ? sizeResult(st, st.sizeAnswer, a) : sizeStep(st, 1, a)));
+  show(
+    sizeTabs(st, "chart", a),
+    h("h1", { tabindex: "-1", class: "title" }, t.sizeTabChart),
+    h("p", { class: "small muted" }, chart.measure === "garment" ? t.sizeChartGarment : t.sizeChartBody),
+    h("div", { class: "chart-wrap" }, table),
+    back,
+    closeButton(st),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -872,6 +1196,7 @@ async function boot(): Promise<void> {
         buyUrl?: string | null;
         privacyClaim?: boolean;
         sizeFinder?: boolean;
+        size?: SizeInfo | null;
       };
       if (!j.enabled || !j.ctx || !j.product || !j.brand) return unavailable(lang);
       document.title = `${j.product.title} · ${j.brand.name}`;
@@ -884,6 +1209,7 @@ async function boot(): Promise<void> {
         t: tryOnStrings(lang),
         privacyClaim: j.privacyClaim === true,
         sizeFinder: j.sizeFinder === true,
+        size: j.size ?? null,
         look: j.brand,
         hosted: { slug: hostedMatch[1]!, brand: j.brand.name, title: j.product.title, image: j.product.image, buyUrl: j.buyUrl ?? null },
         resultUrl: null,
@@ -897,6 +1223,7 @@ async function boot(): Promise<void> {
         enabled: boolean;
         privacyClaim?: boolean;
         sizeFinder?: boolean;
+        size?: SizeInfo | null;
         brand?: Look | null;
       };
       if (!info.enabled) return unavailable(lang);
@@ -910,6 +1237,7 @@ async function boot(): Promise<void> {
         t: tryOnStrings(lang),
         privacyClaim: info.privacyClaim === true,
         sizeFinder: info.sizeFinder === true,
+        size: info.size ?? null,
         look: info.brand ?? null,
         resultUrl: null,
         hadPhoto: false,

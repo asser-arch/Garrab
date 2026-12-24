@@ -25,6 +25,8 @@ import { retryBusyProducts, testProduct } from "./onboarding/tests.js";
 import { sendDigest } from "./ops/digest.js";
 import { checkGoogleBalance } from "./lib/googleBalance.js";
 import { fillProductSizes } from "./lib/dimensions.js";
+import { fillSizeCharts } from "./lib/sizechart.js";
+import { appFetch } from "./lib/products.js";
 import { tryOnProvider } from "./providers/tryon.js";
 
 type JobFn = (env: Env, now: Date) => Promise<void>;
@@ -227,6 +229,7 @@ const EVERY_TICK: Record<string, JobFn> = {
   restore_cap_paused: restoreCapPaused,
   google_balance: (env, now) => checkGoogleBalance(env, now),
   product_sizes: async (env) => void (await fillProductSizes(env)),
+  size_charts: async (env) => void (await fillSizeCharts(env, appFetch(env))),
   retry_pending_deletes: retryPendingDeletes,
   onboarding_sweep: onboardingSweep,
   payment_claims: (env, now) => pingPendingClaims(env, now),

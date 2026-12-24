@@ -11,7 +11,8 @@
     "./ui.css": "./src/ui.css",
     "./captions": "./src/strings/captions.ts",
     "./watermark": "./src/watermark.ts",
-    "./pricing": "./src/pricing.ts"
+    "./pricing": "./src/pricing.ts",
+    "./fit": "./src/fit.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

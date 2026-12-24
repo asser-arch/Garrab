@@ -17,6 +17,7 @@ import {
 } from "../lib/db.js";
 import { bumpCounter } from "../lib/metering.js";
 import { sizeFinderFits } from "../providers/size.js";
+import { chartFor, chartForSizes, guessGender } from "../lib/sizechart.js";
 import { featurePlan } from "./size.js";
 
 type C = Context<{ Bindings: Env }>;
@@ -175,6 +176,7 @@ widget.get("/hosted/:slug/:productId", async (c) => {
       brand: { name: account.name, slug: account.slug, ...brandLook(c, account) },
       product: { id: p.id, title: p.title, image: images[0] ?? null, kind: p.kind },
       sizeFinder: (await sizeFinderOn(c.env, account.id)) && sizeFinderFits(p.kind, JSON.parse(p.sizes_json ?? "[]") as string[]),
+      size: await sizeInfo(c.env, account.id, p),
       buyUrl: p.url_path && account.buy_url ? new URL(p.url_path, account.buy_url).toString() : account.buy_url,
       privacyClaim: await getSetting(c.env, "privacy_claim_verified", false),
     });
@@ -191,20 +193,31 @@ widget.get("/frame-info", async (c) => {
   if (!claims) return c.json(DISABLED);
   const pid = c.req.query("p") ?? "";
   let sizeFinder = false;
+  let size: Awaited<ReturnType<typeof sizeInfo>> = null;
   if (/^[A-Za-z0-9]{1,40}$/.test(pid) && (await sizeFinderOn(c.env, claims.a))) {
     const p = await servableProduct(c.env, claims.a, pid);
     sizeFinder = !!p && sizeFinderFits(p.kind, JSON.parse(p.sizes_json ?? "[]") as string[]);
+    if (p && sizeFinder) size = await sizeInfo(c.env, claims.a, p);
   }
   const acc = await accountCached(c.env, claims.a);
   return c.json({
     enabled: true,
     privacyClaim: await getSetting(c.env, "privacy_claim_verified", false),
     sizeFinder,
+    size,
     brand: acc ? { name: acc.name, slug: acc.slug, ...brandLook(c, acc) } : null,
   });
 });
 
-/** Size finder is a Growth feature; a pilot gets the features of the plan it converts to. */
+/** What the size advisor needs before asking: the product's sizes, the size chart (if any), men's or women's. */
+async function sizeInfo(env: Env, accountId: string, p: { id: string; kind: string; title: string; description: string | null; sizes_json: string | null }) {
+  const sizes = JSON.parse(p.sizes_json ?? "[]") as string[];
+  if (!sizeFinderFits(p.kind, sizes)) return null;
+  const chart = await chartFor(env, accountId, p.id);
+  return { sizes, chart: chart ? chartForSizes(chart, sizes) : null, gender: guessGender(`${p.title} ${p.description ?? ""}`) };
+}
+
+/** The size advisor is in Starter and Growth; a pilot gets the features of the plan it converts to. */
 async function sizeFinderOn(env: Env, accountId: string): Promise<boolean> {
   const a = await env.DB.prepare("SELECT plan_id, target_plan_id FROM accounts WHERE id = ?").bind(accountId).first<{ plan_id: string; target_plan_id: string | null }>();
   return !!a && PLANS[featurePlan(a)].sizeFinder;

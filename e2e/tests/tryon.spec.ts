@@ -128,37 +128,102 @@ test("brand page (Instagram bio link) lists products and opens one", async ({ pa
   await expect(page.getByRole("button", { name: "Upload a clear photo of yourself" }).first()).toBeVisible();
 });
 
-test("size finder (Growth): answers on the try-on link in English and Arabic, then back to try-on", async ({ page }) => {
+const CHART = JSON.stringify({
+  measure: "body",
+  rows: [
+    { size: "S", bust: [83, 87], waist: [66, 70], hips: [92, 96] },
+    { size: "M", bust: [87, 91], waist: [70, 74], hips: [96, 100] },
+    { size: "L", bust: [91, 96], waist: [74, 79], hips: [100, 105] },
+    { size: "XL", bust: [96, 102], waist: [79, 85], hips: [105, 111] },
+  ],
+});
+
+test("size advisor (Starter) with the brand's size chart: three steps, fit bars, size chart tab, remembered on this device", async ({ page }) => {
+  sql(`UPDATE products SET sizes_json = '["S","M","L","XL"]' WHERE id = 'prodRedDress01'`);
+  sql(`UPDATE accounts SET size_chart_json = '${CHART}' WHERE id = 'acc_demo'`);
+  try {
+    await page.goto(`${APP}/t/demo-brand/prodRedDress01?lang=en`);
+    await page.getByRole("button", { name: "Find my size" }).click();
+    // Step 1: height and weight
+    await expect(page.getByRole("heading", { name: "Let's find your fit" })).toBeVisible();
+    await page.getByLabel("Height", { exact: true }).fill("166");
+    await page.getByRole("button", { name: "Weight: more" }).click();
+    await expect(page.locator("output[for=sz-w]")).toHaveText("63 kg");
+    await page.screenshot({ path: shot("size-step1"), fullPage: true });
+    await page.getByRole("button", { name: "Continue" }).click();
+    // Step 2: shape (real radio buttons)
+    await expect(page.getByRole("heading", { name: "Your shape" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Bust" }).getByRole("radio", { name: "Average" })).toBeChecked();
+    await page.getByRole("group", { name: "Hips" }).getByText("Fuller").click();
+    await page.screenshot({ path: shot("size-step2"), fullPage: true });
+    await page.getByRole("button", { name: "Continue" }).click();
+    // Step 3: fit preference
+    await expect(page.getByRole("heading", { name: "How do you like it to fit?" })).toBeVisible();
+    await page.getByText("As designed").click();
+    await page.screenshot({ path: shot("size-step3"), fullPage: true });
+    await page.getByRole("button", { name: "See my size" }).click();
+    // Result: size ring, match, fit bars; tap another size
+    await expect(page.getByText(/% fit match/).first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator(".ring-size")).toHaveText(/^(M|L|XL)$/);
+    await expect(page.locator(".fit-bar")).toHaveCount(3);
+    await page.screenshot({ path: shot("size-result"), fullPage: true });
+    await page.getByRole("group", { name: "Tap a size to see how it would fit." }).getByText("S", { exact: true }).click();
+    await expect(page.locator(".ring-size")).toHaveText("S");
+    await expect(page.locator(".fit-dot.snug").first()).toBeVisible();
+    // Size chart tab
+    await page.getByRole("button", { name: "Size chart" }).click();
+    await expect(page.getByRole("cell", { name: "87–91" })).toBeVisible();
+    await page.screenshot({ path: shot("size-chart"), fullPage: true });
+    // Back to try-on; the remembered answers show the size on the button straight away.
+    await page.getByRole("button", { name: "Find my size" }).click();
+    await page.getByRole("button", { name: "Try it on" }).click();
+    await page.goto(`${APP}/t/demo-brand/prodRedDress01?lang=en`);
+    await expect(page.getByRole("button", { name: /Your size: (M|L|XL) · \d+% match/ })).toBeVisible({ timeout: 15_000 });
+    // Forget
+    await page.getByRole("button", { name: /Your size:/ }).click();
+    await page.getByRole("button", { name: "Forget my answers" }).click();
+    await expect(page.getByText("Your answers were removed from this device.")).toBeVisible();
+
+    // Arabic, right to left
+    await page.goto(`${APP}/t/demo-brand/prodRedDress01?lang=ar`);
+    await page.getByRole("button", { name: "اعرف مقاسك" }).click();
+    await expect(page.getByRole("heading", { name: "لنجد مقاسك المناسب" })).toBeVisible();
+    await page.getByRole("button", { name: "متابعة" }).click();
+    await page.getByRole("button", { name: "متابعة" }).click();
+    await page.getByRole("button", { name: "اعرض مقاسي" }).click();
+    await expect(page.getByText(/تطابق بنسبة/).first()).toBeVisible({ timeout: 15_000 });
+    await page.screenshot({ path: shot("size-result-ar"), fullPage: true });
+  } finally {
+    sql(`UPDATE products SET sizes_json = '[]' WHERE id = 'prodRedDress01'`);
+    sql("UPDATE accounts SET size_chart_json = NULL WHERE id = 'acc_demo'");
+  }
+});
+
+test("size advisor without a size chart: asks the usual size, then the estimate", async ({ page }) => {
   sql("UPDATE accounts SET plan_id = 'growth' WHERE id = 'acc_demo'");
   sql(`UPDATE products SET sizes_json = '["S","M","L","XL"]' WHERE id = 'prodRedDress01'`);
   try {
     await page.goto(`${APP}/t/demo-brand/prodRedDress01?lang=en`);
     await page.getByRole("button", { name: "Find my size" }).click();
-    await page.getByLabel("Height (cm)").fill("165");
-    await page.getByLabel("Weight (kg, optional)").fill("60");
-    await page.getByLabel("Your usual size").fill("M");
-    await page.getByLabel("How do you like it to fit?").selectOption("loose");
-    await page.getByRole("button", { name: "Suggest my size" }).click();
+    await expect(page.getByRole("button", { name: "Size chart" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "See my size" }).click();
+    await expect(page.getByRole("alert")).toHaveText("Which size do you usually wear?");
+    await page.getByRole("group", { name: "Which size do you usually wear?" }).getByText("M", { exact: true }).click();
+    await page.getByText("Relaxed").click();
+    await page.getByRole("button", { name: "See my size" }).click();
     await expect(page.getByText("Estimated size")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole("heading", { name: "M" })).toBeVisible();
-    await expect(page.getByText("Also worth a look:")).toBeVisible();
     await page.getByRole("button", { name: "Try it on" }).click();
     await expect(page.getByRole("button", { name: "Upload a clear photo of yourself" }).first()).toBeVisible();
-
-    await page.goto(`${APP}/t/demo-brand/prodRedDress01?lang=ar`);
-    await page.getByRole("button", { name: "اعرف مقاسك" }).click();
-    await page.getByLabel("الطول (سم)").fill("170");
-    await page.getByLabel("مقاسك المعتاد").fill("L");
-    await page.getByRole("button", { name: "اقترح مقاسي" }).click();
-    await expect(page.getByText("المقاس التقديري")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByRole("heading", { name: "L" })).toBeVisible();
   } finally {
     sql("UPDATE accounts SET plan_id = 'starter' WHERE id = 'acc_demo'");
     sql(`UPDATE products SET sizes_json = '[]' WHERE id = 'prodRedDress01'`);
   }
 });
 
-test("size finder is not offered on Starter", async ({ page }) => {
+test("size advisor is not offered for a piece without sizes", async ({ page }) => {
   await page.goto(`${APP}/t/demo-brand/prodRedDress01?lang=en`);
   await expect(page.getByRole("button", { name: "Upload a clear photo of yourself" }).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Find my size" })).toHaveCount(0);

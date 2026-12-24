@@ -35,7 +35,9 @@ import { saveProducts, guessKind } from "../onboarding/import.js";
 import { CONTENT_RULES_REASON, FAILED_REASON, retryBusyProducts } from "../onboarding/tests.js";
 import { accountFacts, billingPlan, createInvoice, ensurePlanInvoice, payUrl, pdfUrl } from "../billing/ledger.js";
 import { accountPrice, foundingSummary, offerState } from "../billing/offer.js";
-import { cycleStartOf } from "../lib/metering.js";
+import { cycleStartOf, recordUsage } from "../lib/metering.js";
+import { chartReader } from "../lib/sizechart.js";
+import { SizeChart } from "@garrab/shared/fit";
 import { cairoDay } from "../lib/time.js";
 import { STEPS, STEP_LABEL, advance, checkInstall, confirmApproval, decideProduct, type Step } from "../onboarding/machine.js";
 
@@ -205,7 +207,7 @@ portal.get("/products", async (c) => {
   const id = acct(c);
   const rows = await c.env.DB.prepare(
     `SELECT id, title, images_json, kind, selected, test_score, enabled, needs_review, disabled_reason, brand_decision, product_url, source, brand_retests,
-            size_text, size_source
+            size_text, size_source, size_chart_json, size_chart_source, sizes_json
        FROM products WHERE account_id = ? ORDER BY selected DESC, title LIMIT 500`,
   )
     .bind(id)
@@ -225,6 +227,9 @@ portal.get("/products", async (c) => {
       brand_retests: number;
       size_text: string | null;
       size_source: string | null;
+      size_chart_json: string | null;
+      size_chart_source: string | null;
+      sizes_json: string | null;
     }>();
   const tests = await c.env.DB.prepare("SELECT id, product_id, fixture FROM product_tests WHERE account_id = ? AND r2_key IS NOT NULL ORDER BY created_at")
     .bind(id)
@@ -253,6 +258,10 @@ portal.get("/products", async (c) => {
       /** Home décor: real size used for room previews, and whether the brand set it or Garrab read it. */
       size: p.size_text,
       sizeByBrand: p.size_source === "brand",
+      /** Clothing: the sizes it's sold in, and its own size chart ("shop": read from the website; "brand": set here). */
+      sizes: JSON.parse(p.sizes_json ?? "[]") as string[],
+      chart: p.size_chart_json ? (JSON.parse(p.size_chart_json) as SizeChart) : null,
+      chartFrom: p.size_chart_json ? (p.size_chart_source === "brand" ? "brand" : "shop") : null,
       tests: shown.filter((t) => t.product_id === p.id).map((t) => `/portal-api/test-image/${t.id}`),
     })),
   });
@@ -300,7 +309,7 @@ const ManualProduct = z.object({
   imageUrl: httpUrl(1000).refine((v) => v.startsWith("https://"), { message: "Use an https:// photo address" }),
   productUrl: httpUrl(1000).optional(),
   description: z.string().trim().max(2000).optional(),
-  /** Sizes the brand sells, e.g. "S, M, L, XL" (turns on the size finder on Growth). */
+  /** Sizes the brand sells, e.g. "S, M, L, XL" (turns on the size advisor). */
   sizes: z.string().trim().max(120).optional(),
 });
 
@@ -468,6 +477,58 @@ portal.post("/products/:id/rename", async (c) => {
   if (r.meta.changes !== 1) return c.json({ error: "not_found" }, 404);
   invalidateStatus(acct(c));
   return c.json({ ok: true });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Size charts (size advisor). In cm, all the way round. A product's own chart wins over the main chart.
+
+const ChartBody = z.object({ chart: SizeChart.nullable() });
+const CHART_READS_PER_DAY = 30;
+
+portal.get("/size-chart", async (c) => {
+  const a = await c.env.DB.prepare("SELECT size_chart_json FROM accounts WHERE id = ?").bind(acct(c)).first<{ size_chart_json: string | null }>();
+  return c.json({ chart: a?.size_chart_json ? (JSON.parse(a.size_chart_json) as SizeChart) : null });
+});
+
+/** The brand's main chart (null removes it). */
+portal.post("/size-chart", async (c) => {
+  const body = ChartBody.safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ error: "invalid_chart" }, 400);
+  await c.env.DB.prepare("UPDATE accounts SET size_chart_json = ? WHERE id = ?").bind(body.data.chart ? JSON.stringify(body.data.chart) : null, acct(c)).run();
+  return c.json({ ok: true });
+});
+
+/** One product's own chart. null: this product uses the main chart (and the shop's chart isn't read again). */
+portal.post("/products/:id/size-chart", async (c) => {
+  const body = ChartBody.safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ error: "invalid_chart" }, 400);
+  const r = await c.env.DB.prepare(
+    "UPDATE products SET size_chart_json = ?, size_chart_source = 'brand', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND account_id = ?",
+  )
+    .bind(body.data.chart ? JSON.stringify(body.data.chart) : null, c.req.param("id"), acct(c))
+    .run();
+  if (r.meta.changes !== 1) return c.json({ error: "not_found" }, 404);
+  return c.json({ ok: true });
+});
+
+/** Read a size-chart picture (screenshot or photo) into a chart for the brand to check. Nothing is saved. */
+portal.post("/size-chart/read", async (c) => {
+  const id = acct(c);
+  const form = await c.req.formData().catch(() => null);
+  const file = form?.get("image");
+  if (!(file instanceof File) || file.size === 0) return c.json({ error: "invalid" }, 400);
+  if (file.size > 8 * 1024 * 1024) return c.json({ error: "too_large" }, 413);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const type = sniffImage(bytes);
+  if (!type || type === "image/heic") return c.json({ error: "not_an_image" }, 415);
+  const today = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM usage_events WHERE account_id = ? AND kind = 'chart' AND created_at >= ?")
+    .bind(id, new Date(Date.now() - 86_400_000).toISOString())
+    .first<{ n: number }>();
+  if ((today?.n ?? 0) >= CHART_READS_PER_DAY) return c.json({ error: "rate_limited" }, 429);
+  const reader = chartReader(c.env);
+  const { chart, costMicroUsd } = await reader.read(bytes, type);
+  await recordUsage(c.env, id, "chart", reader.name, chart !== null, costMicroUsd, chart ? null : "not_a_chart");
+  return chart ? c.json({ chart }) : c.json({ error: "not_a_chart" }, 422);
 });
 
 /** Home décor: the brand sets (or clears) a product's real size, used to keep room previews at the right scale. */

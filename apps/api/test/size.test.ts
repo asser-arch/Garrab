@@ -145,7 +145,7 @@ describe("POST /v1/size", () => {
     }
   });
 
-  it("a pilot heading to Growth gets it; Starter (and pilots heading to Starter) do not", async () => {
+  it("Starter, Growth and pilots all get it (24 Dec 2026: the size advisor is in Starter too)", async () => {
     const g = await seedAccount({ plan: "growth" });
     await env.DB.prepare("UPDATE accounts SET plan_id = 'pilot', target_plan_id = 'growth' WHERE id = ?").bind(g.accountId).run();
     await withSizes(g, ["S", "M", "L"]);
@@ -153,9 +153,12 @@ describe("POST /v1/size", () => {
 
     const st = await seedAccount({ plan: "starter" });
     await withSizes(st, ["S", "M", "L"]);
-    const r = await post({ ctx: (await getConfig(st)).body.ctx, product: st.productId, input: answers });
-    expect(r.status).toBe(403);
-    expect(await r.json()).toEqual({ error: "not_supported" });
+    expect((await post({ ctx: (await getConfig(st)).body.ctx, product: st.productId, input: answers })).status).toBe(200);
+    expect((await getConfig(st)).body.sizeFinder).toBe(true);
+
+    const p = await seedAccount({ plan: "pilot" }); // a pilot with no plan chosen yet counts as Starter
+    await withSizes(p, ["S", "M", "L"]);
+    expect((await post({ ctx: (await getConfig(p)).body.ctx, product: p.productId, input: answers })).status).toBe(200);
   });
 
   it("not offered for accessories or one-size pieces; bad input is refused without echoing it", async () => {

@@ -451,3 +451,17 @@ details.setup[open] > summary { margin-bottom: 12px; }
 .offer-box p { margin: 6px 0 0; }
 .offer-box .seats { font-weight: 700; }
 .founding-summary { background: var(--mint); border-radius: 12px; padding: 10px 14px; margin: 8px 0 0; }
+
+/* Size charts (portal → Products) */
+.chart-editor { display: grid; gap: 12px; }
+.chart-settings { gap: 16px; }
+.chart-settings select { margin-inline-start: 4px; }
+.file-btn { position: relative; cursor: pointer; }
+.file-btn:focus-within { outline: 3px solid var(--teal); outline-offset: 2px; }
+.chart-table-wrap { overflow-x: auto; }
+.chart-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; }
+.chart-table th, .chart-table td { padding: 6px 4px; text-align: start; border-bottom: 1px solid var(--sand); white-space: nowrap; }
+.chart-table thead th { font-size: 12px; font-weight: 700; color: var(--muted); }
+.chart-table input { width: 100%; min-width: 64px; min-height: 40px; padding: 6px 8px; }
+.chart-table.view th, .chart-table.view td { padding: 8px 10px; }
+.product-card .chart-editor .chart-table input { min-width: 56px; }

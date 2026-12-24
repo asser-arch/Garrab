@@ -6,7 +6,7 @@
 export function stackTables(): void {
   const run = (): void => {
     document.querySelectorAll("table").forEach((t) => {
-      if (t.classList.contains("data")) return; // the Results tables have their own phone layout
+      if (t.classList.contains("data") || t.classList.contains("chart-table")) return; // Results tables and size charts have their own phone layout (size charts scroll sideways)
       const heads = [...t.querySelectorAll("thead th")].map((th) => th.textContent?.trim() ?? "");
       if (heads.length < 5) return;
       t.classList.add("stack");

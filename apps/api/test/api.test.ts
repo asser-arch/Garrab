@@ -71,8 +71,8 @@ describe("/v1/config", () => {
     expect((await getConfig(s)).body).toEqual({ enabled: false });
   });
 
-  it("size finder flag follows the plan", async () => {
-    expect((await getConfig(await seedAccount({ plan: "starter" }))).body.sizeFinder).toBe(false);
+  it("size finder is on for Starter and Growth (24 Dec 2026)", async () => {
+    expect((await getConfig(await seedAccount({ plan: "starter" }))).body.sizeFinder).toBe(true);
     expect((await getConfig(await seedAccount({ plan: "growth" }))).body.sizeFinder).toBe(true);
   });
 });

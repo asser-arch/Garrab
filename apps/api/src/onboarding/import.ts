@@ -7,6 +7,8 @@
  * Every fetch respects robots.txt and identifies itself.
  */
 import { CAPS, productLimit, type PlanId } from "@garrab/shared/plans";
+import type { SizeChart } from "@garrab/shared/fit";
+import { chartFromHtml, isChartImage } from "../lib/sizechart.js";
 import type { Env } from "../env.js";
 import { sha256Hex, ulid } from "../lib/crypto.js";
 import { log } from "../lib/log.js";
@@ -25,6 +27,18 @@ export interface ImportedProduct {
   urlPath: string | null;
   pricePiastres: number | null;
   source: "shopify" | "woocommerce" | "jsonld" | "manual";
+  /** A size table found in the description (clothing). */
+  chart?: SizeChart | null;
+  /** A size-chart picture among the photos: taken out of the try-on photos and read in the background. */
+  chartImage?: string | null;
+}
+
+/** Product photos, minus a size-chart picture (returned separately). */
+function splitImages(list: { src: string; alt?: string | null; name?: string | null }[]): { images: string[]; chartImage: string | null } {
+  const all = list.map((i) => ({ src: httpsUrl(i.src), label: `${i.alt ?? ""} ${i.name ?? ""}` })).filter((i): i is { src: string; label: string } => !!i.src);
+  const chart = all.find((i) => isChartImage(i.src, i.label)) ?? null;
+  const images = all.filter((i) => i !== chart).map((i) => i.src);
+  return { images: (images.length ? images : all.map((i) => i.src)).slice(0, 8), chartImage: images.length ? (chart?.src ?? null) : null };
 }
 
 type Fetcher = typeof fetch;
@@ -135,7 +149,7 @@ interface ShopifyProduct {
   body_html: string | null;
   product_type?: string;
   tags?: string[] | string;
-  images: { src: string }[];
+  images: { src: string; alt?: string | null }[];
   options?: { name: string; values: string[] }[];
   variants?: { price: string }[];
 }
@@ -150,11 +164,14 @@ export async function importShopify(fetcher: Fetcher, origin: string, max = 1000
     for (const p of j.products) {
       const tags = Array.isArray(p.tags) ? p.tags.join(" ") : (p.tags ?? "");
       const prices = (p.variants ?? []).map((v) => Number(v.price)).filter((n) => Number.isFinite(n) && n > 0);
+      const { images, chartImage } = splitImages(p.images);
       out.push({
         externalRef: String(p.id),
         title: p.title,
         description: stripHtml(p.body_html ?? ""),
-        images: p.images.map((i) => httpsUrl(i.src)).filter((x): x is string => !!x).slice(0, 8),
+        images,
+        chart: chartFromHtml(p.body_html),
+        chartImage,
         sizes: (p.options ?? []).find((o) => SIZE_OPTION.test(o.name.trim()))?.values ?? [],
         kind: guessKind(`${p.title} ${p.product_type ?? ""} ${tags}`),
         productUrl: `${origin}/products/${p.handle}`,
@@ -177,7 +194,7 @@ interface WooProduct {
   permalink: string;
   description?: string;
   short_description?: string;
-  images: { src: string }[];
+  images: { src: string; alt?: string | null; name?: string | null }[];
   prices?: { price?: string; currency_minor_unit?: number; price_range?: { min_amount?: string } | null };
   attributes?: { name: string; terms: { name: string }[] }[];
   categories?: { name: string }[];
@@ -203,7 +220,8 @@ export async function importWoo(fetcher: Fetcher, origin: string, max = 1000): P
         externalRef: String(p.id),
         title: stripHtml(p.name),
         description: stripHtml(p.description || p.short_description || ""),
-        images: p.images.map((i) => httpsUrl(i.src)).filter((x): x is string => !!x).slice(0, 8),
+        ...splitImages(p.images),
+        chart: chartFromHtml(p.description) ?? chartFromHtml(p.short_description),
         sizes: (p.attributes ?? []).find((a) => SIZE_OPTION.test(a.name.trim()))?.terms.map((t) => t.name) ?? [],
         kind: guessKind(`${p.name} ${(p.categories ?? []).map((c) => c.name).join(" ")}`),
         productUrl: p.permalink,
@@ -377,14 +395,25 @@ export async function saveProducts(env: Env, accountId: string, products: Import
     stmts.push(
       env.DB.prepare(
         `INSERT INTO products (id, account_id, external_ref, url_path, product_url, source, title, description, images_json, sizes_json,
-                               kind, content_hash, price_piastres, size_text, size_source)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               kind, content_hash, price_piastres, size_text, size_source, size_chart_json, size_chart_source, size_chart_image)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(account_id, external_ref) DO UPDATE SET
            url_path = excluded.url_path, product_url = excluded.product_url, title = excluded.title,
            description = excluded.description, images_json = excluded.images_json, sizes_json = excluded.sizes_json,
            price_piastres = excluded.price_piastres, kind = excluded.kind,
            size_text = CASE WHEN products.size_source = 'brand' THEN products.size_text ELSE excluded.size_text END,
            size_source = CASE WHEN products.size_source = 'brand' THEN 'brand' ELSE excluded.size_source END,
+           -- Size charts: the brand's own choice stays; a new table from the shop replaces an older reading;
+           -- an unchanged chart picture keeps what was read from it.
+           size_chart_json = CASE WHEN products.size_chart_source = 'brand' THEN products.size_chart_json
+                                  WHEN excluded.size_chart_json IS NOT NULL THEN excluded.size_chart_json
+                                  WHEN products.size_chart_image IS excluded.size_chart_image AND excluded.size_chart_image IS NOT NULL THEN products.size_chart_json
+                                  ELSE NULL END,
+           size_chart_source = CASE WHEN products.size_chart_source = 'brand' THEN 'brand'
+                                    WHEN excluded.size_chart_json IS NOT NULL THEN 'auto'
+                                    WHEN products.size_chart_image IS excluded.size_chart_image AND excluded.size_chart_image IS NOT NULL THEN products.size_chart_source
+                                    ELSE NULL END,
+           size_chart_image = excluded.size_chart_image,
            provider_synced_at = CASE WHEN products.content_hash = excluded.content_hash THEN products.provider_synced_at ELSE NULL END,
            content_hash = excluded.content_hash,
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
@@ -406,6 +435,11 @@ export async function saveProducts(env: Env, accountId: string, products: Import
           // Home décor: its real size from the shop's text, for room previews at the right scale.
           const size = kindFor(category, p.kind) === "decor" ? parseDimensions(p.title, p.description, p.sizes.join(" ")) : null;
           return [size, kindFor(category, p.kind) === "decor" ? "auto" : null];
+        })(),
+        ...(() => {
+          // Clothing: a size table from the description now; a size-chart picture is read in the background.
+          if (kindFor(category, p.kind) !== "clothing") return [null, null, null];
+          return [p.chart ? JSON.stringify(p.chart) : null, p.chart ? "auto" : null, p.chartImage ?? null];
         })(),
       ),
     );

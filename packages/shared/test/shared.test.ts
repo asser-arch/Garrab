@@ -31,7 +31,7 @@ describe("plans.ts matches the brief (§1)", () => {
     expect(PLANS.growth.monthlyPrice).toBe(egp(8500));
     expect(PLANS.starter.includedPreviews).toBe(250);
     expect(PLANS.growth.includedPreviews).toBe(600);
-    expect(PLANS.starter.sizeFinder).toBe(false);
+    expect(PLANS.starter.sizeFinder).toBe(true); // Asser, 24 Dec 2026: the size advisor is in Starter too
     expect(PLANS.growth.sizeFinder).toBe(true);
     expect(EXTRA_PACK).toEqual({ previews: 100, price: egp(800) });
     // Asser, 14 Nov: no product limit on paid plans; per-brand limit possible.

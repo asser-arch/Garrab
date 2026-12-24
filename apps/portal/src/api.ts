@@ -58,6 +58,10 @@ export interface Product {
   /** Home décor: real size used for room previews; set by the brand, or read from the shop. */
   size: string | null;
   sizeByBrand: boolean;
+  /** Clothing: sizes sold, and the product's own size chart (read from the website, or set by the brand). */
+  sizes: string[];
+  chart: import("@garrab/shared/fit").SizeChart | null;
+  chartFrom: "shop" | "brand" | null;
   tests: string[];
 }
 
