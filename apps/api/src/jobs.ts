@@ -224,7 +224,14 @@ const foundingDaily: JobFn = async (env, now) => {
   }
 };
 
+/** Brands on a special deal (never switched off for non-payment) that are off: turn them back on. */
+export const keepDealsOn: JobFn = async (env, now) => {
+  const off = await env.DB.prepare("SELECT id FROM accounts WHERE no_cutoff = 1 AND manual_hold = 0 AND status IN ('suspended','expired','archived')").all<{ id: string }>();
+  for (const a of off.results) await reconcileAccount(env, a.id, now, "system");
+};
+
 const EVERY_TICK: Record<string, JobFn> = {
+  keep_deals_on: keepDealsOn,
   retry_busy_tests: retryBusyTests,
   restore_cap_paused: restoreCapPaused,
   google_balance: (env, now) => checkGoogleBalance(env, now),

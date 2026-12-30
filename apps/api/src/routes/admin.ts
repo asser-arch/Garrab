@@ -406,6 +406,19 @@ admin.post("/accounts/:id/pause", async (c) => {
   return c.json({ ok: true, status: "paused" });
 });
 
+/** Special deal: never switch the brand off for non-payment (invoices still go out). On: turn it back on now. */
+admin.post("/accounts/:id/no-cutoff", async (c) => {
+  const body = z.object({ on: z.boolean(), reason: Reason }).safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ error: "reason_required" }, 400);
+  const id = c.req.param("id");
+  const r = await c.env.DB.prepare("UPDATE accounts SET no_cutoff = ? WHERE id = ?").bind(body.data.on ? 1 : 0, id).run();
+  if (r.meta.changes !== 1) return c.json({ error: "not_found" }, 404);
+  await audit(c.env, id, c.get("admin"), "no_cutoff", `${body.data.on ? "On" : "Off"}: ${body.data.reason}`);
+  const status = await reconcileAccount(c.env, id, new Date(), `admin:${c.get("admin")}`);
+  invalidateStatus(id);
+  return c.json({ ok: true, status });
+});
+
 /** Restore: lift the hold and put the account where the ledger says it should be. */
 admin.post("/accounts/:id/restore", async (c) => {
   const body = z.object({ reason: Reason }).safeParse(await c.req.json().catch(() => null));

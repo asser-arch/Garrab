@@ -10,6 +10,7 @@ import { invalidateStatus } from "../src/lib/db.js";
 import { signCallback } from "../src/lib/telegram.js";
 import { cairoDay } from "../src/lib/time.js";
 import { buildDigest } from "../src/ops/digest.js";
+import { keepDealsOn } from "../src/jobs.js";
 import { fakeJpeg } from "./helpers.js";
 
 const APP = "https://app.test";
@@ -430,5 +431,44 @@ describe("daily digest", () => {
     const titles = d.sections.map((s) => s.title.split(" (")[0]);
     expect(titles).toEqual(expect.arrayContaining(["Payments waiting for your confirmation", "Past due"]));
     expect(d.sections.flatMap((s) => s.lines.map((l) => l.text)).some((t) => t.includes("IPN-DIGEST"))).toBe(true);
+  });
+});
+
+describe("special deal: never switched off for non-payment", () => {
+  it("an unpaid pilot or a late paying brand stays on; turning it off again lets billing switch it off", async () => {
+    const now = new Date("2027-01-10T10:00:00Z");
+    // A pilot that ended a month ago, never paid, already switched off.
+    const { accountId: p } = await createAccount(env, { brandName: `Deal pilot ${ulid()}`, email: `dp-${ulid()}@brand.example`, plan: "starter" });
+    await env.DB.prepare(
+      "UPDATE accounts SET status = 'expired', onboarding_step = 'expired', pilot_started_at = '2026-11-20T10:00:00Z', pilot_ends_at = '2026-12-04T10:00:00Z', no_cutoff = 1 WHERE id = ?",
+    ).bind(p).run();
+    await keepDealsOn(env, now);
+    expect(await env.DB.prepare("SELECT status, onboarding_step FROM accounts WHERE id = ?").bind(p).first()).toEqual({ status: "pilot", onboarding_step: "pilot_live" });
+
+    // A paying brand two months late, already archived.
+    const { accountId: q } = await createAccount(env, { brandName: `Deal paid ${ulid()}`, email: `dq-${ulid()}@brand.example`, plan: "starter" });
+    await env.DB.prepare("UPDATE accounts SET status = 'archived', paid_through = '2026-11-05', no_cutoff = 1 WHERE id = ?").bind(q).run();
+    expect(await reconcileAccount(env, q, now)).toBe("past_due");
+    expect(await reconcileAccount(env, q, now)).toBe("past_due"); // stays on, run after run
+
+    // Back to normal: billing switches it off again.
+    await env.DB.prepare("UPDATE accounts SET no_cutoff = 0 WHERE id = ?").bind(q).run();
+    expect(await reconcileAccount(env, q, now)).toBe("archived");
+    invalidateStatus();
+  });
+
+  it("the admin switch needs a reason, is recorded, and turns the brand back on at once", async () => {
+    const { accountId } = await createAccount(env, { brandName: `Deal admin ${ulid()}`, email: `da-${ulid()}@brand.example`, plan: "starter" });
+    await env.DB.prepare(
+      "UPDATE accounts SET status = 'expired', onboarding_step = 'expired', pilot_started_at = '2026-10-01T10:00:00Z', pilot_ends_at = '2026-10-15T10:00:00Z' WHERE id = ?",
+    ).bind(accountId).run();
+    const call = (body: unknown) =>
+      exports.default.fetch(`https://api.test/admin-api/accounts/${accountId}/no-cutoff`, { method: "POST", headers: ADMIN, body: JSON.stringify(body) });
+    expect((await call({ on: true })).status).toBe(400);
+    const r = await call({ on: true, reason: "Special deal" });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { status: string }).status).toBe("pilot");
+    const log = await env.DB.prepare("SELECT reason FROM audit_log WHERE account_id = ? AND action = 'no_cutoff'").bind(accountId).first<{ reason: string }>();
+    expect(log!.reason).toBe("On: Special deal");
   });
 });

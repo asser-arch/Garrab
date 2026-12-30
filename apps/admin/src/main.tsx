@@ -557,6 +557,7 @@ function Detail({ id, onClose, onChange }: { id: string; onClose: () => void; on
         id={id}
         status={String(d.account.status)}
         hold={Number(d.account.manual_hold) === 1}
+        noCutoff={Number(d.account.no_cutoff) === 1}
         notes={String(d.account.notes ?? "")}
         pilot={{
           inPilot: d.account.status === "pilot" && !d.account.paid_through,
@@ -885,6 +886,7 @@ function Money({
   id,
   status,
   hold,
+  noCutoff,
   notes,
   pilot,
   onChange,
@@ -892,6 +894,7 @@ function Money({
   id: string;
   status: string;
   hold: boolean;
+  noCutoff: boolean;
   notes: string;
   pilot: { inPilot: boolean; endsAt: string | null; target: "starter" | "growth"; setupFeeDue: boolean; ownPrice: number | null };
   onChange: () => Promise<void>;
@@ -938,6 +941,21 @@ function Money({
           Restore
         </button>
       </div>
+      <label className="check-row small" style={{ marginTop: 12 }}>
+        <input
+          type="checkbox"
+          checked={noCutoff}
+          disabled={reason.trim().length < 3}
+          onChange={(e) =>
+            act(
+              `/accounts/${id}/no-cutoff`,
+              { on: e.target.checked, reason },
+              e.target.checked ? "Never switched off for non-payment. Turned back on if it was off." : "Back to normal: switched off when unpaid.",
+            )
+          }
+        />{" "}
+        <strong>Never switch off for non-payment</strong> (special deal). Invoices still go out and show as late; the try-on stays on. Type a reason first.
+      </label>
       {msg && <p className="note small" role="status">{msg}</p>}
       </div>
 

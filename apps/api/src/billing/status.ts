@@ -17,7 +17,7 @@ export const ALLOWED: Record<AccountStatus, readonly AccountStatus[]> = {
   active: ["past_due", "paused", "cancelled", "suspended"],
   past_due: ["active", "suspended", "paused", "cancelled"],
   suspended: ["active", "past_due", "pilot", "expired", "cancelled", "archived", "paused"],
-  archived: ["active"],
+  archived: ["active", "pilot", "past_due"], // pilot / past_due: a brand on a special deal (never switched off) is turned back on
   expired: ["active", "pilot", "archived", "paused"], // pilot: an "I've paid" claim holds the switch-off
   paused: ["onboarding", "pilot", "active", "past_due", "suspended", "archived", "expired", "cancelled"],
   cancelled: ["active", "archived", "paused"],

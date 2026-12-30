@@ -55,6 +55,8 @@ interface AccFacts {
   plan_id: PlanId;
   target_plan_id: PlanId | null;
   paid_through: string | null;
+  /** Special deal: never switched off for non-payment (invoices still go out). */
+  no_cutoff?: number;
   pilot_started_at: string | null;
   pilot_ends_at: string | null;
   cancel_at_period_end: number;
@@ -74,7 +76,7 @@ interface AccFacts {
 export async function accountFacts(env: Env, id: string): Promise<AccFacts | null> {
   return env.DB.prepare(
     `SELECT id, name, status, plan_id, target_plan_id, paid_through, pilot_started_at, pilot_ends_at, cancel_at_period_end,
-            manual_hold, setup_fee_due, onboarding_step, cycle_start, monthly_price,
+            manual_hold, no_cutoff, setup_fee_due, onboarding_step, cycle_start, monthly_price,
             pricing_lock, founding_lost_at, offer_id, founding_seat_number FROM accounts WHERE id = ?`,
   )
     .bind(id)
@@ -239,7 +241,9 @@ export async function reconcileAccount(env: Env, accountId: string, now: Date, a
   const hold = await env.DB.prepare("SELECT 1 AS x FROM payment_claims WHERE account_id = ? AND status = 'pending' AND hold_until > ? LIMIT 1")
     .bind(a.id, now.toISOString())
     .first();
-  const target = naturalStatus({ ...a, claimHold: !!hold }, cairoDay(now), now);
+  let target = naturalStatus({ ...a, claimHold: !!hold }, cairoDay(now), now);
+  // Special deal (admin "Never switch off for non-payment"): late, but the try-on stays on.
+  if (a.no_cutoff && ["suspended", "expired", "archived"].includes(target)) target = a.paid_through ? "past_due" : "pilot";
   if (target === a.status) return a.status;
 
   const from = a.status;
@@ -265,6 +269,9 @@ export async function reconcileAccount(env: Env, accountId: string, now: Date, a
   if (target === "suspended" && to) {
     const inv = await ensurePlanInvoice(env, a, now);
     await sendOnce(env, { accountId: a.id, template: "suspended", dedupeKey: `suspended:${a.id}:${a.paid_through}`, msg: emails.suspended(to, payUrl(env, inv.pay_token)) });
+  }
+  if (target === "pilot" && a.onboarding_step === "expired") {
+    await env.DB.prepare("UPDATE accounts SET onboarding_step = 'pilot_live', onboarding_step_at = ? WHERE id = ?").bind(now.toISOString(), a.id).run();
   }
   if (target === "expired") {
     await env.DB.prepare("UPDATE accounts SET onboarding_step = 'expired', onboarding_step_at = ? WHERE id = ?").bind(now.toISOString(), a.id).run();
